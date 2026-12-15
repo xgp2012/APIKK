@@ -65,6 +65,8 @@ func (s *Server) mountControlPlane() http.Handler {
 			// 计量与目录
 			r.Get("/usage/logs", s.handleUsageLogs)
 			r.Get("/usage/summary", s.handleUsageSummary)
+			// 用量导出（CSV）：流式、最多 10 万行、公式注入防护。
+			r.Get("/usage/export", s.handleUsageExport)
 			r.Get("/pricing", s.handlePricing)
 			r.Get("/models", s.handleModels)
 
@@ -100,6 +102,11 @@ func (s *Server) mountControlPlane() http.Handler {
 			r.Use(s.requireAdminTOTP)
 
 			// 用户
+			// 审计日志（只读；支持 action/actor_id 过滤）
+			r.Get("/admin/audit-logs", s.handleAdminListAuditLogs)
+			// 跨用户用量导出
+			r.Get("/admin/usage/export", s.handleAdminUsageExport)
+
 			r.Get("/admin/users", s.handleAdminListUsers)
 			r.Get("/admin/users/{id}", s.handleAdminGetUser)
 			r.Patch("/admin/users/{id}", s.handleAdminPatchUser)

@@ -180,6 +180,8 @@ export type OrderStatus = 'created' | 'pending' | 'paid' | 'closed' | 'refunded'
 /** 订单（model.Order） */
 export interface ApiOrder {
   order_no: string
+  /** 下单用户 ID（后端 model.Order 已返回 user_id） */
+  user_id?: number
   kind: string
   amount_micro: number
   credit_micro: number
@@ -422,6 +424,101 @@ export interface StepUpTicketResponse {
   ticket: string
   expires_in: number
   header: string
+}
+
+/* ------------------------------------------------------------------ *
+ * 运营后台（提现 / 发票 / 卡密 / 审计）
+ * 说明：以上列表接口的 model 现已返回数字 id 与 user_id（json 标签为 id/user_id），
+ *      因此写操作可直接用 id 定位，无需占位说明。
+ * ------------------------------------------------------------------ */
+
+/** 提现（管理端列表：id / user_id 均返回） */
+export interface AdminWithdrawal {
+  id: number
+  user_id: number
+  amount_micro: number
+  method: string
+  account_info: string
+  status: string
+  reviewed_at: string | null
+  created_at: string
+}
+
+/** 发票（管理端列表：id / user_id 均返回） */
+export interface AdminInvoice {
+  id: number
+  user_id: number
+  order_ids: string[]
+  title_type: string
+  title: string
+  tax_no: string | null
+  amount_micro: number
+  email: string
+  status: string
+  file_url: string | null
+  created_at: string
+}
+
+/** 卡密明细（管理端列表：id 返回） */
+export interface AdminRedemption {
+  id: number
+  code_prefix: string
+  batch_no: string
+  credit_micro: number
+  status: string
+  used_at: string | null
+  expires_at: string | null
+  created_at: string
+}
+
+/** 卡密批次聚合行（GET /admin/redemptions/batch） */
+export interface AdminRedemptionBatch {
+  batch_no: string
+  total: number
+  unused: number
+  used: number
+  disabled: number
+  credit_micro: number
+  credit_yuan: string
+  expires_at?: string | null
+  created_at: string
+}
+
+/** GET /admin/redemptions/batch 响应（非分页，truncated 表示扫描上限截断） */
+export interface AdminRedemptionBatchResponse {
+  data: AdminRedemptionBatch[]
+  total: number
+  truncated: boolean
+}
+
+/** POST /admin/redemptions/batch 响应（codes 为一次性明文） */
+export interface RedemptionBatchCreatedResponse {
+  batch_no: string
+  count: number
+  credit_micro: number
+  credit_yuan: string
+  codes: string[]
+  codes_notice: string
+}
+
+/** 审计日志（无 user_agent；actor_id 为 null 表示系统任务） */
+export interface AdminAuditLog {
+  id: number
+  actor_id: number | null
+  action: string
+  target: string
+  ip: string
+  detail: string
+  created_at: string
+}
+
+/** GET /admin/audit-logs 响应；filtered=false 表示后端未生效筛选 */
+export interface AdminAuditLogsResponse {
+  data: AdminAuditLog[]
+  total: number
+  page: number
+  page_size: number
+  filtered: boolean
 }
 
 /* ------------------------------------------------------------------ *

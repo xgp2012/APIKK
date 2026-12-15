@@ -103,3 +103,33 @@ func (r *auditRepo) List(ctx context.Context, limit, offset int) ([]model.AuditL
 	}
 	return out, total, nil
 }
+
+// ListFiltered 按动作与操作者过滤后分页（可选能力，接口未冻结该方法）。
+// action 为空表示不过滤；actorID 为 nil 表示不过滤（含系统任务 NULL）。
+func (r *auditRepo) ListFiltered(ctx context.Context, action string, actorID *uint64, limit, offset int) ([]model.AuditLog, int64, error) {
+	s := r.s
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	action = strings.TrimSpace(action)
+	matched := make([]*model.AuditLog, 0, len(s.audits))
+	for _, a := range s.audits {
+		if action != "" && a.Action != action {
+			continue
+		}
+		if actorID != nil && (a.ActorID == nil || *a.ActorID != *actorID) {
+			continue
+		}
+		matched = append(matched, a)
+	}
+	sortByIDDesc(matched, func(a *model.AuditLog) uint64 { return a.ID })
+
+	total := int64(len(matched))
+	limit, offset = page(limit, offset, 50, 500)
+	rows := paginate(matched, limit, offset)
+	out := make([]model.AuditLog, len(rows))
+	for i, a := range rows {
+		out[i] = *cloneAudit(a)
+	}
+	return out, total, nil
+}

@@ -155,3 +155,48 @@ func (r *auditRepo) List(ctx context.Context, limit, offset int) ([]model.AuditL
 	}
 	return out, total, nil
 }
+
+// ListFiltered 按动作与操作者过滤后分页（可选能力，接口未冻结该方法）。
+// action 为空表示不过滤；actorID 为 nil 表示不过滤（含系统任务 NULL）。
+func (r *auditRepo) ListFiltered(ctx context.Context, action string, actorID *uint64, limit, offset int) ([]model.AuditLog, int64, error) {
+	conds := make([]string, 0, 2)
+	args := make([]any, 0, 2)
+	if a := strings.TrimSpace(action); a != "" {
+		conds = append(conds, "action = ?")
+		args = append(args, a)
+	}
+	if actorID != nil {
+		conds = append(conds, "actor_id = ?")
+		args = append(args, *actorID)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+
+	var total int64
+	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_logs"+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("store/mysql: 统计审计日志失败: %w", translateError(err))
+	}
+
+	limit, offset = page(limit, offset, 50, 500)
+	query := "SELECT " + auditColumns + " FROM audit_logs" + where + " ORDER BY id DESC LIMIT ? OFFSET ?"
+	rows, err := r.db.QueryContext(ctx, query, append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("store/mysql: 查询审计日志失败: %w", translateError(err))
+	}
+	defer rows.Close()
+
+	out := make([]model.AuditLog, 0, limit)
+	for rows.Next() {
+		a, scanErr := scanAudit(rows)
+		if scanErr != nil {
+			return nil, 0, fmt.Errorf("store/mysql: 解析审计行失败: %w", scanErr)
+		}
+		out = append(out, *a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("store/mysql: 遍历审计日志失败: %w", translateError(err))
+	}
+	return out, total, nil
+}

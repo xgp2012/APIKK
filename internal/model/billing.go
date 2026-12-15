@@ -23,9 +23,9 @@ const (
 
 // Order 充值订单。
 type Order struct {
-	ID              uint64     `json:"-"`
+	ID              uint64     `json:"id"`
 	OrderNo         string     `json:"order_no"`
-	UserID          uint64     `json:"-"`
+	UserID          uint64     `json:"user_id"`
 	Kind            string     `json:"kind"`
 	AmountMicro     int64      `json:"amount_micro"`
 	CreditMicro     int64      `json:"credit_micro"`
@@ -52,7 +52,7 @@ const (
 
 // Redemption 卡密（仅存 hash）。
 type Redemption struct {
-	ID          uint64     `json:"-"`
+	ID          uint64     `json:"id"`
 	CodeHash    string     `json:"-"`
 	CodePrefix  string     `json:"code_prefix"`
 	BatchNo     string     `json:"batch_no"`
@@ -74,9 +74,9 @@ const (
 
 // Commission 佣金（两级分销）。
 type Commission struct {
-	ID          uint64     `json:"-"`
-	UserID      uint64     `json:"-"`
-	FromUserID  uint64     `json:"-"`
+	ID          uint64     `json:"id"`
+	UserID      uint64     `json:"user_id"`
+	FromUserID  uint64     `json:"from_user_id"`
 	OrderID     uint64     `json:"-"`
 	Level       int        `json:"level"`
 	AmountMicro int64      `json:"amount_micro"`
@@ -95,8 +95,8 @@ const (
 
 // Withdrawal 提现申请。
 type Withdrawal struct {
-	ID          uint64     `json:"-"`
-	UserID      uint64     `json:"-"`
+	ID          uint64     `json:"id"`
+	UserID      uint64     `json:"user_id"`
 	AmountMicro int64      `json:"amount_micro"`
 	Method      string     `json:"method"`
 	AccountInfo string     `json:"account_info"`
@@ -116,8 +116,8 @@ const (
 
 // Invoice 发票申请。
 type Invoice struct {
-	ID          uint64    `json:"-"`
-	UserID      uint64    `json:"-"`
+	ID          uint64    `json:"id"`
+	UserID      uint64    `json:"user_id"`
 	OrderIDs    []string  `json:"order_ids"`
 	TitleType   string    `json:"title_type"`
 	Title       string    `json:"title"`
@@ -131,7 +131,7 @@ type Invoice struct {
 
 // AuditLog 审计日志（只追加）。
 type AuditLog struct {
-	ID        uint64    `json:"-"`
+	ID        uint64    `json:"id"`
 	ActorID   *uint64   `json:"actor_id"`
 	Action    string    `json:"action"`
 	Target    string    `json:"target"`
