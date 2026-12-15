@@ -46,6 +46,8 @@ auth:
   access_ttl: 15m
   refresh_ttl: 168h
   token_max_age_days: 90
+  # 强制管理员两步验证：开启后未绑定 TOTP 的管理员访问 /admin/* 一律 403。
+  # 上线顺序：先让各管理员在「控制台 → 设置」绑定 TOTP，再改为 true 并重启（否则管理面立即不可用）。
   require_2fa_admin: true
   step_up_ttl: 5m
 
