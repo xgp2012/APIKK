@@ -128,6 +128,9 @@ export default defineNuxtConfig({
 
   app: {
     head: {
+      // 页面标题已自带品牌（如「价格 · GateHub 计费说明」），这里关掉 @nuxtjs/seo 的
+      // 默认「%s | 站点名」后缀，避免出现「… | GateHub | GateHub」的重复。
+      titleTemplate: '%s',
       // 注意：不设置 htmlAttrs.lang，语言由 i18n 模块按 locale 注入（避免与 @nuxtjs/i18n 冲突）
       meta: [
         { name: 'format-detection', content: 'telephone=no' },
@@ -146,8 +149,11 @@ export default defineNuxtConfig({
   /* ---------------- 运行时配置：preset 差异只允许出现在这里 ---------------- */
   runtimeConfig: {
     public: {
-      // 同域 `/api`（推荐，零 CORS）；独立 API 域名时用 NUXT_PUBLIC_API_BASE 覆盖
-      apiBase: '/api',
+      // 控制面 API 基址（前端唯一出口，见 app/composables/useApi.ts）：
+      // - 默认同域 `/api/v1`（Nitro 反代到网关，零 CORS）
+      // - 独立 API 域名时用 NUXT_PUBLIC_API_BASE 覆盖为完整地址，如 https://api.example.com/api/v1
+      apiBase: process.env.NUXT_PUBLIC_API_BASE || '/api/v1',
+      // 站点基址：用于 canonical / sitemap / OG 图 / 结构化数据（NUXT_PUBLIC_SITE_URL）
       siteUrl: SITE_URL,
       // 控制面版本，用于页脚与调试角标
       appVersion: 'v1',

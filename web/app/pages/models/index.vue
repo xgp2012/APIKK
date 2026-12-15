@@ -7,7 +7,7 @@
  */
 const config = useRuntimeConfig()
 const siteUrl = String(config.public.siteUrl)
-const { models } = await useCatalog()
+const { models } = useCatalog()
 const route = useRoute()
 
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')

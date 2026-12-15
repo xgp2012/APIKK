@@ -2,39 +2,47 @@
 /**
  * 登录（CSR 逻辑，壳层可预渲染）
  *
- * CSRF 说明（plan 14.4）：
- *  - 控制面同域反代到网关，使用 Bearer 令牌鉴权，不使用 Cookie 会话，
- *    因此「跨站请求伪造」不适用于 API 调用本身；
- *  - 但登录表单仍会带一次性 nonce（由后端在页面下发 / POST /v1/auth/login 时校验），
- *    防止被第三方站点构造自动登录请求；
- *  - 本页只做前端占位：nonce 字段从响应头或 /v1/csrf 下发，实现时按后端约定取值。
+ * 接口：POST /auth/login  { account, password } → { access_token, refresh_token, token_type, expires_at, user }
+ * - account 同时接受「邮箱」与「用户名」，后端按是否含 @ 分派；
+ * - 成功后 token 写入 Pinia + localStorage（useAuth），并由 useApi 自动附加 Bearer；
+ * - 401 由 useApi 统一处理：先尝试 /auth/refresh，失败则清会话并跳回本页。
+ *
+ * 不使用 Cookie 会话，因此无需 CSRF nonce；refresh token 另由后端下发 HttpOnly Cookie 兜底。
  */
 const auth = useAuth()
 const route = useRoute()
 const toast = useToast()
 
-const email = ref('')
+const account = ref('')
 const password = ref('')
 const errorText = ref('')
 const submitting = ref(false)
 
+/** 只允许站内相对路径，避免开放重定向 */
 const redirect = computed(() => {
   const value = route.query.redirect
-  return typeof value === 'string' && value.startsWith('/') ? value : '/console'
+  if (typeof value !== 'string') return '/console'
+  if (!value.startsWith('/') || value.startsWith('//')) return '/console'
+  return value
 })
 
-/** 邮箱格式与密码长度前置校验，减少无效请求 */
-const canSubmit = computed(
-  () => /.+@.+\..+/.test(email.value) && password.value.length >= 8 && !submitting.value,
-)
+/** 账号可为邮箱或用户名；填邮箱时做格式校验，用户名只校验长度 */
+const accountValid = computed(() => {
+  const value = account.value.trim()
+  if (!value) return false
+  if (value.includes('@')) return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(value)
+  return value.length >= 2 && value.length <= 64
+})
+
+const canSubmit = computed(() => accountValid.value && password.value.length >= 8 && !submitting.value)
 
 async function onSubmit() {
   if (!canSubmit.value) return
   errorText.value = ''
   submitting.value = true
   try {
-    await auth.login({ email: email.value, password: password.value })
-    toast.success('登录成功')
+    await auth.login({ account: account.value.trim(), password: password.value })
+    toast.success('登录成功', auth.user?.email ?? auth.user?.username ?? undefined)
     await navigateTo(redirect.value)
   } catch (error) {
     const message = error instanceof Error ? error.message : '登录失败，请稍后重试'
@@ -44,6 +52,12 @@ async function onSubmit() {
     submitting.value = false
   }
 }
+
+onMounted(async () => {
+  // 已有会话直接进入控制台，避免重复登录
+  await auth.restore()
+  if (auth.isAuthenticated) await navigateTo(redirect.value)
+})
 
 useSeoMeta({
   title: '登录 · GateHub',
@@ -62,10 +76,10 @@ useSeoMeta({
 
     <form class="mt-8 space-y-4" novalidate @submit.prevent="onSubmit">
       <UiInput
-        v-model="email"
-        type="email"
-        label="邮箱"
-        placeholder="you@example.com"
+        v-model="account"
+        type="text"
+        label="邮箱或用户名"
+        placeholder="you@example.com / 你的用户名"
         autocomplete="username"
         size="md"
         required

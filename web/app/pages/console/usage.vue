@@ -1,29 +1,21 @@
 <script setup lang="ts">
 /**
- * 用量明细
- * 接口：GET /v1/usage/logs（分页）、GET /v1/usage/summary
+ * 控制台 · 用量明细
+ * 接口（internal/httpapi/usage_handlers.go）：
+ *   GET /usage/logs    ?page&page_size&from&to&model&token_id&only_error → { data: UsageLog[], total }
+ *   GET /usage/summary ?from&to&model&token_id                            → { summary, from, to, cost_yuan, micro_per_yuan }
  *
- * 表格列与 usage_logs 字段对应；金额单位为微元，展示时换算为元。
+ * 金额一律微元（cost_micro），展示时换算成元。
+ * 时间参数后端接受 RFC3339 或 YYYY-MM-DD（按 UTC 日界解析）。
  */
+import type { ApiListResponse, UsageLog, UsageSummary, UsageSummaryResponse } from '~/utils/api-types'
+import { formatCount, formatMicro } from '~/utils/money'
+
 definePageMeta({ layout: 'console' })
 
 const api = useApi()
 const auth = useAuth()
-
-interface UsageLog {
-  id: number | string
-  request_id: string
-  model_slug: string
-  group_name?: string
-  is_stream?: number | boolean
-  prompt_tokens?: number
-  completion_tokens?: number
-  cache_read_tokens?: number
-  cost?: number
-  latency_ms?: number
-  created_at?: string
-  status?: number
-}
+const toast = useToast()
 
 const logs = ref<UsageLog[]>([])
 const total = ref(0)
@@ -32,7 +24,8 @@ const pageSize = 20
 const loading = ref(true)
 const errorText = ref('')
 
-const summary = ref<{ requests?: number; tokens?: number; cost?: number } | null>(null)
+const summary = ref<UsageSummary | null>(null)
+const summaryError = ref('')
 
 const range = ref('7d')
 const modelFilter = ref('all')
@@ -49,49 +42,73 @@ const modelOptions = computed(() => [
   ...CATALOG.map(m => ({ value: m.slug, label: m.name })),
 ])
 
+/** 日期 → 'YYYY-MM-DD'（后端按 UTC 日界解析，避免时区偏移） */
+function dateOffset(daysAgo: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() - daysAgo)
+  return d.toISOString().slice(0, 10)
+}
+
+/** 把时间范围下拉框翻译成后端接受的 from */
+function rangeFrom(value: string): string | undefined {
+  if (value === '1d') return dateOffset(0)
+  if (value === '7d') return dateOffset(6)
+  if (value === '30d') return dateOffset(29)
+  return undefined
+}
+
+function queryParams() {
+  return {
+    from: rangeFrom(range.value),
+    model: modelFilter.value === 'all' ? undefined : modelFilter.value,
+  }
+}
+
 async function load() {
   loading.value = true
   errorText.value = ''
   try {
-    const payload = await api.get<{ data?: UsageLog[]; total?: number }>('/v1/usage/logs', {
+    const payload = await api.get<ApiListResponse<UsageLog>>('/usage/logs', {
+      ...queryParams(),
       page: page.value,
       page_size: pageSize,
-      range: range.value,
-      model: modelFilter.value === 'all' ? undefined : modelFilter.value,
     })
-    logs.value = payload.data ?? []
-    total.value = payload.total ?? logs.value.length
+    logs.value = payload?.data ?? []
+    total.value = payload?.total ?? logs.value.length
   } catch (error) {
-    errorText.value = error instanceof Error ? error.message : '用量数据加载失败'
     logs.value = []
     total.value = 0
+    errorText.value = error instanceof Error ? error.message : '用量数据加载失败'
   } finally {
     loading.value = false
   }
 }
 
 async function loadSummary() {
+  summaryError.value = ''
   try {
-    summary.value = await api.get<{ requests?: number; tokens?: number; cost?: number }>('/v1/usage/summary', {
-      range: range.value,
-    })
-  } catch {
+    const payload = await api.get<UsageSummaryResponse>('/usage/summary', queryParams())
+    summary.value = payload?.summary ?? null
+  } catch (error) {
     summary.value = null
+    summaryError.value = error instanceof Error ? error.message : '用量汇总加载失败'
   }
 }
 
-/** 导出：后端生成文件后返回下载地址（异步任务） */
-async function exportCsv() {
-  try {
-    const payload = await api.post<{ url?: string; data?: { url?: string } }>('/v1/usage/logs', {
-      format: 'csv',
-      range: range.value,
-    })
-    const url = payload.url ?? payload.data?.url
-    if (url) window.open(url, '_blank')
-  } catch {
-    /* 导出失败静默，用户可重试 */
-  }
+/**
+ * 导出 CSV：后端控制面当前没有导出接口（/usage/logs 的 POST 也未注册），
+ * 这里只保留入口骨架并明确提示，不伪造下载文件。
+ */
+function exportCsv() {
+  toast.info('导出接口尚未提供', '后端暂无 /usage/export，可在积分/账单导出能力上线后接入')
+}
+
+const statusCell = (row: Record<string, unknown>) => {
+  const code = Number(row.status_code ?? 0)
+  if (code && code >= 200 && code < 400) return { label: String(code), tone: 'emerald' as const }
+  if (row.error_code) return { label: String(row.error_code), tone: 'rose' as const }
+  if (code) return { label: String(code), tone: 'amber' as const }
+  return { label: '—', tone: 'neutral' as const }
 }
 
 watch([range, modelFilter], () => {
@@ -102,11 +119,9 @@ watch([range, modelFilter], () => {
 
 watch(page, () => load())
 
-onMounted(() => {
-  auth.restore().then(() => {
-    load()
-    loadSummary()
-  })
+onMounted(async () => {
+  await auth.restore()
+  await Promise.all([load(), loadSummary()])
 })
 </script>
 
@@ -115,35 +130,51 @@ onMounted(() => {
     <header class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="text-lg font-semibold tracking-tight text-text">用量明细</h1>
-        <p class="mt-1 text-xs text-text-2">每条记录对应一次请求，金额为结算后的实际扣费。</p>
+        <p class="mt-1 text-xs text-text-2">每条记录对应一次请求；金额为结算后的实际扣费（微元记账）。</p>
       </div>
       <div class="flex gap-2">
         <UiButton size="sm" variant="outline" @click="exportCsv">导出 CSV</UiButton>
-        <UiButton size="sm" variant="ghost" :loading="loading" @click="load">刷新</UiButton>
+        <UiButton size="sm" variant="ghost" :loading="loading" @click="load(); loadSummary()">刷新</UiButton>
       </div>
     </header>
 
     <!-- 汇总 -->
-    <div class="mt-4 grid gap-3 sm:grid-cols-3">
+    <div class="mt-4 grid gap-3 sm:grid-cols-4">
       <UiCard padding="md">
         <p class="text-xs text-text-3">请求数</p>
         <p class="mt-1.5 font-mono text-lg font-semibold tabular-nums text-text">
-          {{ (summary?.requests ?? total).toLocaleString('zh-CN') }}
+          <UiSkeleton v-if="loading" width="70px" height="20px" />
+          <span v-else>{{ summary ? formatCount(summary.requests) : '—' }}</span>
         </p>
       </UiCard>
       <UiCard padding="md">
         <p class="text-xs text-text-3">token 合计</p>
         <p class="mt-1.5 font-mono text-lg font-semibold tabular-nums text-text">
-          {{ (summary?.tokens ?? 0).toLocaleString('zh-CN') }}
+          <UiSkeleton v-if="loading" width="70px" height="20px" />
+          <span v-else>{{ summary ? formatCount(summary.total_tokens) : '—' }}</span>
+        </p>
+        <p v-if="summary" class="mt-1 text-[11px] text-text-3">
+          输入 {{ formatCount(summary.prompt_tokens) }} / 输出 {{ formatCount(summary.completion_tokens) }}
         </p>
       </UiCard>
       <UiCard padding="md">
         <p class="text-xs text-text-3">费用合计（元）</p>
         <p class="mt-1.5 font-mono text-lg font-semibold tabular-nums text-text">
-          {{ formatAmount((summary?.cost ?? 0) / 1_000_000) }}
+          <UiSkeleton v-if="loading" width="70px" height="20px" />
+          <span v-else>{{ summary ? formatMicro(summary.cost_micro) : '—' }}</span>
         </p>
       </UiCard>
+      <UiCard padding="md">
+        <p class="text-xs text-text-3">失败请求</p>
+        <p class="mt-1.5 font-mono text-lg font-semibold tabular-nums text-text">
+          <UiSkeleton v-if="loading" width="70px" height="20px" />
+          <span v-else>{{ summary ? formatCount(summary.errors) : '—' }}</span>
+        </p>
+        <p class="mt-1 text-[11px] text-text-3">5xx / 上游错误计入</p>
+      </UiCard>
     </div>
+
+    <p v-if="summaryError" class="mt-2 text-[11px] text-tone-amber">用量汇总不可用：{{ summaryError }}</p>
 
     <!-- 筛选 -->
     <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -151,9 +182,16 @@ onMounted(() => {
       <UiSelect v-model="modelFilter" :options="modelOptions" size="sm" label="模型" />
       <div class="flex items-end">
         <p class="text-[11px] text-text-3">
-          {{ errorText || '筛选条件变化会立即重新查询；分页参数 page / page_size。' }}
+          {{ errorText || '筛选变化立即重新查询；分页参数 page / page_size（每页 20 条）。' }}
         </p>
       </div>
+    </div>
+
+    <div
+      v-if="errorText"
+      class="mt-3 rounded-[var(--radius)] border border-tone-rose-soft bg-tone-rose-soft px-3 py-2 text-xs text-tone-rose"
+    >
+      {{ errorText }}（骨架占位：表格为空，未展示伪造数据）
     </div>
 
     <!-- 明细表 -->
@@ -162,41 +200,43 @@ onMounted(() => {
         :columns="[
           { key: 'created_at', title: '时间', hideOnMobile: true },
           { key: 'model_slug', title: '模型' },
+          { key: 'group', title: '分组', hideOnMobile: true },
           { key: 'request_id', title: '请求 ID', hideOnMobile: true },
           { key: 'prompt_tokens', title: '输入', numeric: true },
           { key: 'completion_tokens', title: '输出', numeric: true },
-          { key: 'cost', title: '费用（元）', numeric: true },
+          { key: 'cost_micro', title: '费用（元）', numeric: true },
+          { key: 'status', title: '状态' },
           { key: 'latency_ms', title: '耗时', numeric: true, hideOnMobile: true },
         ]"
         :rows="logs as unknown as Record<string, unknown>[]"
         :loading="loading"
         empty-text="该时间范围内没有请求"
+        row-key="request_id"
         dense
       >
+        <template #cell-created_at="{ row }">
+          <span class="font-mono text-[11px]">{{ String(row.created_at ?? '').slice(0, 19).replace('T', ' ') }}</span>
+        </template>
         <template #cell-model_slug="{ row }">
-          <NuxtLink :to="`/models/${row.model_slug}`" class="font-medium text-text hover:text-primary">
-            {{ row.model_slug }}
-          </NuxtLink>
+          <code class="font-mono text-xs text-text">{{ row.model_slug }}</code>
         </template>
         <template #cell-request_id="{ row }">
-          <code class="font-mono text-[11px] text-text-3">{{ String(row.request_id ?? '').slice(0, 12) }}…</code>
+          <code class="font-mono text-[11px] text-text-3" :title="String(row.request_id ?? '')">
+            {{ String(row.request_id ?? '').slice(0, 12) }}…
+          </code>
         </template>
-        <template #cell-cost="{ row }">
-          {{ formatAmount(Number(row.cost ?? 0) / 1_000_000) }}
+        <template #cell-cost_micro="{ row }">{{ formatMicro(Number(row.cost_micro ?? 0)) }}</template>
+        <template #cell-status="{ row }">
+          <UiBadge :tone="statusCell(row).tone">{{ statusCell(row).label }}</UiBadge>
         </template>
         <template #cell-latency_ms="{ row }">
-          {{ row.latency_ms ? `${row.latency_ms} ms` : '—' }}
+          {{ Number(row.latency_ms) ? `${row.latency_ms} ms` : '—' }}
         </template>
       </UiTable>
     </div>
 
     <div class="mt-4">
-      <UiPagination
-        :page="page"
-        :page-size="pageSize"
-        :total="total"
-        @update:page="value => (page = value)"
-      />
+      <UiPagination :page="page" :page-size="pageSize" :total="total" @update:page="value => (page = value)" />
     </div>
   </div>
 </template>

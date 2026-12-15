@@ -14,7 +14,7 @@
 | **协议兼容** | `/v1/chat/completions`、`/v1/completions`、`/v1/embeddings`、`/v1/responses`、`/v1/images/generations`、`/v1/audio/*`、Anthropic `/v1/messages`、Gemini `/v1beta/models/{model}:generateContent`；内部统一 `CanonicalRequest/Response` + 适配器层，新增厂商不改路由/计费/鉴权 |
 | **商业闭环** | 令牌与分组倍率、预扣 + 结算 + 每小时对账、易支付（彩虹标准）下单/回调/查单、充值卡与兑换码、两级分销（8%/2%）、提现、发票与对公转账、账单明细导出 |
 | **多形态** | `lite` 单进程（网关 + worker + 预渲染站点 + 内置 ACME，只需 MySQL）；`full`（gateway + worker + Nuxt SSR + Caddy）；`cluster`（多副本 + Redis 全局状态 + LB）；接 CDN 后 `/v1/*` 永久 bypass。**同一 commit / 同一二进制，只改配置** |
-| **安全** | API Key 只存 `sha256(pepper‖key)`、上游密钥信封加密（`master.key`）、Argon2id 口令、JWT + 刷新、admin 强制 2FA 与六类敏感操作 step-up、真实 IP 信任链（伪造 `X-Forwarded-For` 无效）、fail-closed（`master.key` 缺失拒绝启动、审计写失败即拒绝操作）、systemd 沙箱加固 |
+| **安全** | API Key 只存 `sha256(pepper‖key)`、上游密钥信封加密（`master.key`）、Argon2id 口令、JWT + 刷新令牌轮换、**TOTP（RFC6238）两步验证**（可 `auth.require_2fa_admin` 强制管理员绑定，未绑定即拒绝管理面）、登出/改密写 jti 黑名单即时吊销、六类敏感操作 step-up、真实 IP 信任链（伪造 `X-Forwarded-For` 无效）、fail-closed（`master.key` 缺失拒绝启动、审计写失败即拒绝操作）、systemd 沙箱加固 |
 | **可观测** | `/healthz`（liveness）、`/readyz`（DB/Redis/迁移版本/`config_hash`）、`/metrics`（Prometheus：inflight、上游错误率、队列 lag、预扣对账差异）、结构化 JSON 日志带 `instance_id` |
 
 **明确不做（v1）**：SQLite（坚持单一 MySQL）、官方支付直连（只有易支付/卡密/对公）、多地域多写（单主 + 就近读）、境外独立集群。
@@ -103,6 +103,28 @@ curl -sS http://127.0.0.1:8420/v1/chat/completions \
 ```
 
 流式验收判定：首块 < 1s、相邻块间隔 < 1s、不出现「一次性吐出全部」（SSE 未被缓冲）。
+
+### 3.1 一键验收（三条链路，全部零外部依赖）
+
+```powershell
+pwsh -File scripts/dev.ps1 smoke        # = 下面三个脚本依次执行，任一失败即中止
+```
+
+| 脚本 | 覆盖 |
+|---|---|
+| `tests/smoke.ps1` | 健康检查、注册/登录/刷新、令牌创建、鉴权失败路径、错误码头 |
+| `tests/e2e-chat.ps1` | 建渠道 → 渠道测试 → 非流式 → SSE 流式（逐块/`[DONE]`/`no-transform`）→ 用量落库 → 余额扣减 |
+| `tests/e2e-commerce.ps1` | 批量发卡 → 卡密兑换与重复拒绝 → 首充+阶梯赠送 → 人工补单 → 退款 → 发票 → TOTP 绑定与 step-up → 登出吊销 |
+
+有 MySQL 时再补一条真库验收（没有 Docker 也能用 `-Dsn` 指向现成实例）：
+
+```powershell
+pwsh -File tests/mysql-integration.ps1 -Docker          # 拉起临时 mysql:8.0，跑完自动删除
+pwsh -File tests/mysql-integration.ps1 -Dsn "u:p@tcp(127.0.0.1:3306)/gatehub_test?parseTime=true&loc=UTC&multiStatements=true"
+```
+
+前端与站点：`pwsh -File scripts/dev.ps1 web` 起 Nuxt dev（默认 :8421，代理到 :8420）；构建后用
+`server.static_dir: web/.output/public` 让网关同源托管，单进程即可对外（lite 形态）。
 
 ---
 

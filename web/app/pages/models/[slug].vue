@@ -11,7 +11,7 @@ const config = useRuntimeConfig()
 const siteUrl = String(config.public.siteUrl)
 
 const slug = String(route.params.slug ?? '')
-const { models } = await useCatalog()
+const { models } = useCatalog()
 const model = computed(() => models.value.find(m => m.slug === slug))
 
 if (!model.value) {

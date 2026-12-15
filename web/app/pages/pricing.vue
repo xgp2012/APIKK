@@ -5,7 +5,7 @@
  */
 const config = useRuntimeConfig()
 const siteUrl = String(config.public.siteUrl)
-const { models } = await useCatalog()
+const { models } = useCatalog()
 
 const group = ref('default')
 

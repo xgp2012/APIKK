@@ -51,6 +51,9 @@
 | `auth.jwt_secret_file` | 空 | 会话签名密钥（32 字节） |
 | `auth.access_ttl` / `refresh_ttl` | 15m / 168h | 访问/刷新有效期 |
 | `auth.step_up_ttl` | 5m | 敏感操作二次验证票据有效期 |
+| `auth.require_2fa_admin` | `false` | 为 `true` 时，未绑定 TOTP 的管理员访问 `/api/v1/admin/*` 一律 403（只能先走 `/user/totp/*` 完成绑定）。生产建议开启 |
+| `server.auto_tls` / `auto_tls_domain` | `false` / 空 | 内置 ACME 自动签发证书（lite 形态监听 :443）；`auto_tls_domain` 必须与访问域名一致 |
+| `server.acme_cache_dir` | `<用户缓存目录>/gatehub/acme` | ACME 证书与私钥缓存（0700）；必须可写且纳入备份 |
 | `crypto.master_key_file` | 空 | 上游密钥 AES-256-GCM 主密钥（32 字节，0600） |
 
 > 三个密钥文件**不应相同**；`install.sh` 会分别生成。

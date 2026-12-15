@@ -2,23 +2,34 @@
 /**
  * 注册（含邀请码）
  *
- * CSRF 说明（plan 14.4）：
- *  - 注册表单提交到同域 /api/v1/auth/register，请求头带 X-Request-Id；
- *    若后端启用 CSRF 防护，会在 POST 前下发一次性 token（表单隐藏字段 `_csrf`），
- *    前端只负责原样回传，不做本地校验；
- *  - 邀请码只影响分销返佣比例，不影响注册成功与否：无效邀请码会被后端忽略并记录。
+ * 接口：POST /auth/register { email, password, username?, invite_code? }
+ * - username 可省略：省略时后端按邮箱前缀生成，前端用 deriveUsername 预览；
+ * - 邀请码只影响返佣关系，无效邀请码不会导致注册失败；
+ * - 注册成功即返回 tokens，useAuth 直接落库并自动登录，随后进入控制台。
  */
+import { deriveUsername } from '~/composables/useAuth'
+
 const auth = useAuth()
 const route = useRoute()
 const toast = useToast()
 
 const email = ref('')
+const username = ref('')
 const password = ref('')
 const confirm = ref('')
 const inviteCode = ref(typeof route.query.invite === 'string' ? route.query.invite : '')
 const agreed = ref(false)
 const errorText = ref('')
 const submitting = ref(false)
+
+/** 留空时的用户名预览（后端同一规则：邮箱前缀 + 可选后缀去重） */
+const suggestedUsername = computed(() => (/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email.value) ? deriveUsername(email.value) : ''))
+
+const usernameValid = computed(() => {
+  const value = username.value.trim()
+  if (!value) return true
+  return /^[0-9a-z][\w-]{1,63}$/i.test(value)
+})
 
 const passwordHint = computed(() => {
   if (!password.value) return '至少 8 位，建议混合大小写与数字'
@@ -30,7 +41,8 @@ const mismatch = computed(() => Boolean(confirm.value) && confirm.value !== pass
 
 const canSubmit = computed(
   () =>
-    /.+@.+\..+/.test(email.value) &&
+    /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email.value) &&
+    usernameValid.value &&
     password.value.length >= 8 &&
     confirm.value === password.value &&
     agreed.value &&
@@ -43,11 +55,12 @@ async function onSubmit() {
   submitting.value = true
   try {
     await auth.register({
-      email: email.value,
+      email: email.value.trim(),
       password: password.value,
+      username: username.value.trim() || undefined,
       invite_code: inviteCode.value.trim() || undefined,
     })
-    toast.success('注册成功', '首日赠送 5 元体验额度已到账')
+    toast.success('注册成功', '已自动登录，登录凭证已写入浏览器')
     await navigateTo('/console')
   } catch (error) {
     const message = error instanceof Error ? error.message : '注册失败，请稍后重试'
@@ -60,7 +73,7 @@ async function onSubmit() {
 
 useSeoMeta({
   title: '注册 · GateHub',
-  description: '注册 GateHub，首日赠送 5 元体验额度，无需绑定支付方式。',
+  description: '注册 GateHub，创建 API 令牌并按量计费；支持邮箱注册与邀请码。',
   robots: 'noindex, nofollow',
 })
 </script>
@@ -70,7 +83,7 @@ useSeoMeta({
     <div class="text-center">
       <span class="mx-auto flex size-9 items-center justify-center rounded-[var(--radius)] bg-primary text-md font-bold text-white">G</span>
       <h1 class="mt-4 text-xl font-semibold tracking-tight text-text">创建账号</h1>
-      <p class="mt-1.5 text-sm text-text-2">首日赠送 5 元体验额度，无需绑定支付方式。</p>
+      <p class="mt-1.5 text-sm text-text-2">注册后即可创建 API 令牌，按实际用量结算。</p>
     </div>
 
     <form class="mt-8 space-y-4" novalidate @submit.prevent="onSubmit">
@@ -81,6 +94,15 @@ useSeoMeta({
         placeholder="you@example.com"
         autocomplete="email"
         required
+      />
+      <UiInput
+        v-model="username"
+        label="用户名（可选）"
+        :placeholder="suggestedUsername || '留空自动生成'"
+        autocomplete="username"
+        :error="usernameValid ? '' : '2–64 位，字母或数字开头，仅允许字母、数字、下划线、连字符'"
+        :hint="suggestedUsername && !username ? `留空将使用：${suggestedUsername}` : '登录时可用邮箱或用户名'"
+        :maxlength="64"
       />
       <UiInput
         v-model="password"
@@ -105,8 +127,8 @@ useSeoMeta({
         v-model="inviteCode"
         label="邀请码（可选）"
         placeholder="如 GH-XXXXXX"
-        hint="填写邀请码后，你将获得返佣比例，邀请人获得佣金"
-        maxlength="32"
+        hint="填写邀请码后，邀请人获得返佣，你也会记录归属关系"
+        :maxlength="32"
       />
 
       <label class="flex cursor-pointer items-start gap-2 text-xs leading-relaxed text-text-2">

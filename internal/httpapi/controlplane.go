@@ -95,6 +95,9 @@ func (s *Server) mountControlPlane() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(s.sessionAuth)
 			r.Use(s.requireRole(model.RoleAdmin))
+			// 可选强制 2FA：auth.require_admin_totp=true 时，未绑定 TOTP 的管理员
+			// 只能先调 /user/totp/*（不在本组）完成绑定，否则管理面一律 403。
+			r.Use(s.requireAdminTOTP)
 
 			// 用户
 			r.Get("/admin/users", s.handleAdminListUsers)
