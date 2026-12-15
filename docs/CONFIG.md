@@ -28,6 +28,8 @@
 | `origin_token_file` | 空 | 回源共享头令牌文件（0600） |
 | `mode` | `lite` | `lite` / `full` / `cluster` |
 | `cors_allow_origins` | `["*"]` | 控制面 `Origin` 白名单；生产请显式列举 |
+| `allow_private_upstream` | `false` | 允许渠道 `base_url` 指向环回/私网/明文 http。**生产必须 false**（SSRF 防线）；仅本地联调或纯内网（vLLM/Ollama）开启，云元数据地址始终拒绝 |
+| `static_dir` | 空 | 前端构建产物目录（如 `web/.output/public`）。非空时网关同源托管站点：未命中页面回退 `index.html`、`/_nuxt/**` 长缓存、`/v1` 与 `/api` 优先于静态路由；留空则由独立 web 服务或 CDN 承载 |
 
 ## store / db / redis（存储）
 

@@ -67,10 +67,15 @@ type ServerConfig struct {
 	Mode              string        `koanf:"mode"` // lite | full | cluster
 	AutoTLS           bool          `koanf:"auto_tls"`
 	AutoTLSDomain     string        `koanf:"auto_tls_domain"`
-	CORSAllowOrigins  []string      `koanf:"cors_allow_origins"`
+	// AutoTLSCacheDir ACME 证书缓存目录（默认 <os.UserCacheDir>/gatehub/acme）。
+	AutoTLSCacheDir  string   `koanf:"acme_cache_dir"`
+	CORSAllowOrigins []string `koanf:"cors_allow_origins"`
 	// AllowPrivateUpstream 允许渠道 base_url 指向环回/私网/明文 http。
 	// 生产必须为 false（SSRF 防线，plan 14.4）；仅供本地联调与纯内网部署（vLLM/Ollama）开启。
 	AllowPrivateUpstream bool `koanf:"allow_private_upstream"`
+	// StaticDir 前端构建产物目录（Nuxt .output/public）。非空时由网关同源托管站点：
+	// 未命中的页面请求回退 index.html，/_nuxt/** 长缓存。留空则由独立 web 服务或 CDN 承载。
+	StaticDir string `koanf:"static_dir"`
 }
 
 // StoreConfig 存储驱动选择（本地开发可用内存实现）。

@@ -41,6 +41,8 @@ type App struct {
 	Router  *routing.Router
 	Srv     *httpapi.Server
 	http    *http.Server
+	// challenge 是可选 :80 ACME 挑战/跳转服务（仅自动 TLS 时存在）。
+	challenge *httpChallengeServer
 	// EphemeralKeys 记录因缺失密钥文件而临时生成的密钥（生产必须显式配置）。
 	EphemeralKeys []string
 }
@@ -187,10 +189,9 @@ func (a *App) Run(ctx context.Context) error {
 			"store", a.Cfg.Store.Driver,
 			"config_hash", a.Cfg.Hash(),
 			"ephemeral_keys", a.EphemeralKeys,
+			"auto_tls", a.tlsConfigured(),
 		)
-		if err := a.http.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
+		a.serve(errCh)
 	}()
 
 	select {
@@ -202,6 +203,7 @@ func (a *App) Run(ctx context.Context) error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	a.stopHTTPChallengeServer(shutdownCtx)
 	if err := a.http.Shutdown(shutdownCtx); err != nil {
 		a.Log.Warn("优雅退出超时（SSE 长连接需由 LB 先行摘流）", "err", err)
 	}

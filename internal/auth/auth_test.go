@@ -12,7 +12,7 @@ package auth
 //  9. 登录失败计数（用户 5 次/15min → 429）；
 //  10. 注册校验（弱口令/非法用户名/重复用户名 409）；
 //  11. 改密后刷新令牌全部吊销；
-//  12. step-up 票据骨架（签发/校验/跨用户拒绝/未启用 TOTP 返回 501）。
+//  12. step-up 票据（签发/校验/跨用户拒绝/未绑定 TOTP 时的提示语义）。
 
 import (
 	"context"
@@ -701,9 +701,9 @@ func TestStepUpSkeleton(t *testing.T) {
 		t.Fatalf("同用户票据校验失败：%v", err)
 	}
 
-	// 传入 6 位数字：v1 未接入 TOTP → 501（而非静默放行）。
+	// 传入 6 位数字但账号未绑定 TOTP → 400（区分「未绑定」与「验证码错误」，TOTP 细节见 totp_test.go）。
 	_, err = svc.IssueStepUp(ctx, toks.AccessToken, "123456")
-	requireStatus(t, err, 501)
+	requireStatus(t, err, 400)
 	// 非 6 位 → 400。
 	requireStatus(t, mustStrErr(svc.IssueStepUp(ctx, toks.AccessToken, "abc")), 400)
 

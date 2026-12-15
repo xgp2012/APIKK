@@ -167,7 +167,9 @@ GateHub 一键安装 / 运维脚本
   --rollback                 回滚到上一版本二进制（gatehub.prev）并做健康检查
   --uninstall                卸载（停止并 disable unit）
   --keep-data                与 --uninstall 搭配：保留 /var/lib/gatehub 与 /etc/gatehub
-  --offline <目录>           从离线包目录安装（内含二进制 + SHA256SUMS）
+  --offline <目录>           从离线包目录安装（内含二进制 + SHA256SUMS，可选 web/ 或 gatehub-web-<ver>.tar.gz）
+  --web-src <目录>           使用本机前端构建产物（含 public/ 与 server/，如 web/.output）
+                             为 lite 形态补齐内嵌站点；取不到时降级为「仅 API」不阻断安装
   --dry-run                  只打印将要执行的命令，不落盘
   -h, --help                 显示本帮助
 
@@ -175,6 +177,7 @@ GateHub 一键安装 / 运维脚本
   GATEHUB_VERSION                       指定版本（默认 1.0.0）
   GATEHUB_INSTALL_SKIP_SYSTEMD=1        跳过 systemd 安装/启动（容器内 e2e 用）
   GATEHUB_BIN_SRC=<目录>                 直接使用该目录下已编译的二进制
+  GATEHUB_WEB_SRC=<目录>                 同 --web-src（前端构建产物）
   GATEHUB_SPLIT_DOMAINS=1               启用五域分离（www/api/console/admin 各自子域）
 
 示例：
@@ -228,6 +231,8 @@ parse_args() {
       --keep-data)       KEEP_DATA=1; shift ;;
       --offline)         need_value "$1" $# "${2:-}"; OFFLINE_DIR="$2"; shift 2 ;;
       --offline=*)       OFFLINE_DIR="${1#*=}"; shift ;;
+      --web-src)         need_value "$1" $# "${2:-}"; GATEHUB_WEB_SRC="$2"; shift 2 ;;
+      --web-src=*)       GATEHUB_WEB_SRC="${1#*=}"; shift ;;
       --dry-run)         DRY_RUN=1; shift ;;
       -h|--help)         usage; exit 0 ;;
       *)                 die "未知参数：$1（用 --help 查看可用参数）" ;;
@@ -705,6 +710,10 @@ server:
   origin_token_file: ${ETC_DIR}/origin.token
   trusted_proxies: ["127.0.0.1/32", "::1/128"]
   trust_cdn_segments: false
+  static_dir: "${WEB_DIR}/public"
+  auto_tls: ${AUTO_TLS}
+  auto_tls_domain: "${DOMAIN}"
+  acme_cache_dir: "${DATA_DIR}/acme"
 
 store:
   driver: mysql
@@ -951,6 +960,71 @@ step_binary() {
   ok "已安装 ${BIN_DIR}/{gatehub,gatehub-worker,gatehubctl}"
   if ! "${BIN_DIR}/gatehubctl" version; then
     warn "二进制自检失败：${BIN_DIR}/gatehubctl version"
+  fi
+
+  step_web_assets
+}
+
+# 前端产物：lite 形态由网关同源托管（server.static_dir → ${WEB_DIR}/public），
+# full 形态交给独立 Nitro 进程（${WEB_DIR}/server）。取不到时降级为「仅 API」，不阻断安装。
+fetch_web_bundle() { # $1 = 目标目录
+  local dest="$1" tarball="gatehub-web-${VERSION}.tar.gz"
+
+  if [ -n "${GATEHUB_WEB_SRC:-}" ]; then
+    [ -d "${GATEHUB_WEB_SRC}" ] || die "前端产物目录不存在：${GATEHUB_WEB_SRC}"
+    log "  使用本地前端产物：${GATEHUB_WEB_SRC}"
+    run bash -c "cp -a '${GATEHUB_WEB_SRC}/.' '${dest}/'"
+    return 0
+  fi
+
+  if [ -n "${OFFLINE_DIR}" ]; then
+    if [ -f "${OFFLINE_DIR}/${tarball}" ]; then
+      run cp -f "${OFFLINE_DIR}/${tarball}" "${dest}/"
+    elif [ -d "${OFFLINE_DIR}/web" ]; then
+      log "  离线安装：${OFFLINE_DIR}/web"
+      run bash -c "cp -a '${OFFLINE_DIR}/web/.' '${dest}/'"
+      return 0
+    else
+      warn "离线包不含前端产物：lite 形态仅提供 API（可用 --web-src 补齐）"
+      return 0
+    fi
+  else
+    log "  下载：${RELEASE_BASE}/v${VERSION}/${tarball}"
+    if ! run curl -fsSL --retry 2 --connect-timeout 10 -o "${dest}/${tarball}" "${RELEASE_BASE}/v${VERSION}/${tarball}"; then
+      warn "未获取前端产物（${tarball}）：lite 形态将只提供 API，可稍后用 --web-src 补齐"
+      return 0
+    fi
+    if [ -f "${dest}/SHA256SUMS" ] && grep -q "${tarball}" "${dest}/SHA256SUMS"; then
+      verify_sha256 "${dest}/${tarball}" "${dest}/SHA256SUMS"
+    else
+      warn "SHA256SUMS 未登记 ${tarball}，拒绝安装未校验的前端产物"
+      run rm -f "${dest}/${tarball}"
+      return 0
+    fi
+  fi
+
+  [ -f "${dest}/${tarball}" ] && run tar -xzf "${dest}/${tarball}" -C "${dest}" && run rm -f "${dest}/${tarball}"
+  return 0
+}
+
+step_web_assets() {
+  if [ "${DRY_RUN}" = "1" ]; then
+    printf '   %s[dry-run] 获取前端产物到 %s，命中 public/index.html 才落地为 %s%s\n' \
+      "${C_DIM}" "${WEB_DIR}.staging" "${WEB_DIR}" "${C_RESET}"
+    return 0
+  fi
+  local staging="${WEB_DIR}.staging"
+  run rm -rf "${staging}"
+  run mkdir -p "${staging}"
+  fetch_web_bundle "${staging}"
+  if [ -f "${staging}/public/index.html" ]; then
+    run rm -rf "${WEB_DIR}"
+    run mv "${staging}" "${WEB_DIR}"
+    run chown -R "${GATEHUB_USER}:${GATEHUB_USER}" "${WEB_DIR}"
+    ok "已安装前端产物：${WEB_DIR}/public（lite 形态由网关同源托管）"
+  else
+    run rm -rf "${staging}"
+    warn "未获取到前端产物：站点需由外部 CDN/Nginx 承载，或用 --web-src 指向构建产物同源目录"
   fi
 }
 
@@ -1533,6 +1607,14 @@ main() {
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
+
+  # lite 形态直接对公网监听 443，由网关内置 ACME 申请证书；
+  # full 形态由 Caddy 终止 TLS，网关只监听 127.0.0.1 明文端口。
+  if [ "${MODE}" = "lite" ] && [ "${NO_TLS}" = "0" ]; then
+    AUTO_TLS=1
+  else
+    AUTO_TLS=0
+  fi
 
   if [ "${DRY_RUN}" = "1" ]; then
     warn "--dry-run：仅打印将要执行的命令，不修改系统"

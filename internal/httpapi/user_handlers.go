@@ -179,6 +179,9 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// 改密成功：刷新令牌已由 auth 服务全量吊销，这里再把当前 access token 的 jti
+	// 写入黑名单，使本会话立即失效（失败仅 Warn，不改变「改密已生效」的事实）。
+	s.revokeCurrentSession(r.Context(), r)
 	w.WriteHeader(http.StatusNoContent)
 }
 

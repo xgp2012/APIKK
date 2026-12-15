@@ -7,7 +7,8 @@ package auth
 //  4. ChangePassword —— 改密并吊销全部刷新令牌。
 //  5. CreateToken / RotateToken —— API Key 生命周期（明文只出现一次）。
 //  6. LoadUserGroup —— 分组倍率与限额（L1 缓存 + settings 落库 + 内置兜底）。
-//  7. IssueStepUp / VerifyStepUp —— 敏感操作二次验证骨架（TOTP 待接入）。
+//  7. IssueStepUp / VerifyStepUp —— 敏感操作二次验证（RFC 6238 TOTP 已接入）。
+//  8. TOTP 绑定管理（EnableTOTP/DisableTOTP/TOTPStatus）与 jti 黑名单吊销（RevokeSession）。
 //
 // 依赖边界：本包只通过 store.Store 持久化，不直接改余额；令牌明文不落库；
 // 所有日志使用 observability 的掩码函数。
@@ -47,6 +48,8 @@ const (
 	settingsGroupKeyFmt   = "usergroup:%s"         // settings 中的分组 JSON
 	refreshSettingsKeyFmt = "refresh:%s"           // 刷新令牌记录（键 = sha256 哈希）
 	refreshIndexKeyFmt    = "refresh:index:%d"     // 用户在役刷新令牌哈希列表
+	totpSettingsKeyFmt    = "totp:%d"              // settings 中的 TOTP 绑定状态 JSON
+	totpUsedKeyFmt        = "gh:totp:used:%d:%s"   // 已使用的动态码（防同码重放）
 )
 
 // 策略参数（plan 14.2 / 任务书）。
@@ -60,6 +63,9 @@ const (
 	loginFailIPMax   = 20 // IP 20 次/15min
 
 	stepUpTicketBytes = 24
+
+	// totpUsedTTL 同一动态码的去重窗口：覆盖 ±1 时间窗（最长 90s），窗口内不可重放。
+	totpUsedTTL = 90 * time.Second
 
 	minPasswordLen = 8
 	maxPasswordLen = 128
@@ -1164,14 +1170,13 @@ func PrincipalFromContext(ctx context.Context) *Principal {
 	return nil
 }
 
-// IssueStepUp 签发 step-up 票据。
-// v1 尚未接入 RFC6238 TOTP 库，因此：
-//   - 传空 code：视为「仅校验当前访问令牌」的骨架路径，直接发票据；
-//   - 传 6 位数字：TOTP 校验未启用，返回 501（明确告知而非静默放行）；
-//   - 传其它内容：400。
+// IssueStepUp 签发 step-up 票据（敏感操作二次验证）。
+// 校验规则（RFC 6238，30s 步长 / 6 位 / ±1 时间窗）：
+//   - 未绑定 TOTP：空码仍按「仅校验当前会话」的兼容路径发票据；传 6 位码返回 400（提示先绑定）；
+//   - 已绑定 TOTP：必须携带动态码，码错误 401；同一码在 90s 内只可使用一次（防重放，重放 401）；
+//   - 码格式非法（非 6 位数字）：400。
 //
-// TODO(TOTP): 接入 RFC6238（golang.org/x/crypto 之外的 otp 实现或自研 hmac-sha1 30s/6 位），
-// 票据写成 {user_id, jti, scope}，并与 access token 的 jti 绑定（plan 14.2 / D-15）。
+// 成功后沿用既有票据逻辑：随机票据 → cache（键 gh:stepup:{ticket}，TTL = step_up_ttl）。
 func (s *ServiceImpl) IssueStepUp(ctx context.Context, accessToken, totpCode string) (string, error) {
 	principal, err := s.ParseSession(ctx, accessToken)
 	if err != nil {
@@ -1180,22 +1185,198 @@ func (s *ServiceImpl) IssueStepUp(ctx context.Context, accessToken, totpCode str
 	if principal == nil || principal.User == nil {
 		return "", model.Unauthorized("会话无效")
 	}
+	userID := principal.User.ID
+
+	rec, recErr := s.loadTOTPRecord(ctx, userID)
+	if recErr != nil && !errors.Is(recErr, model.ErrNoRows) {
+		return "", model.Internal(recErr)
+	}
+	bound := recErr == nil && rec.Enabled && rec.Secret != ""
+
 	code := strings.TrimSpace(totpCode)
-	if code != "" {
-		if len(code) != 6 || !isDigits(code) {
-			return "", model.BadRequest("TOTP 验证码必须为 6 位数字").WithParam("totp_code")
-		}
-		// TODO(TOTP): 此处应校验 RFC6238 动态码（±1 个时间窗容错，且同一码不可重放）。
-		return "", model.NewError(501, model.ErrInternal, "step-up 未启用：TOTP(RFC6238) 校验尚未接入")
+	if !bound && code == "" {
+		// 兼容路径：未绑定 TOTP 的账号仅校验当前会话即可获得票据（是否强制绑定由上层策略决定）。
+		return s.issueStepUpTicket(ctx, userID)
+	}
+	if !bound {
+		return "", model.BadRequest("尚未绑定 TOTP，请先在安全设置中完成绑定").WithParam("totp_code")
+	}
+	if code == "" {
+		// 已绑定却传空码：绝不降级放行，否则二次验证形同虚设。
+		return "", model.Unauthorized("该账号已启用 TOTP，必须提供动态验证码").WithParam("totp_code")
+	}
+	if len(code) != 6 || !isDigits(code) {
+		return "", model.BadRequest("TOTP 验证码必须为 6 位数字").WithParam("totp_code")
 	}
 
+	// 防同码重放：±1 窗内同一动态码只能成功使用一次（TTL 90s 覆盖最长窗口）。
+	usedKey := fmt.Sprintf(totpUsedKeyFmt, userID, code)
+	if _, ok := s.cache.Get(ctx, usedKey); ok {
+		return "", model.Unauthorized("该验证码已被使用，请使用验证器的下一个动态码")
+	}
+	if !VerifyTOTP(rec.Secret, code, s.now()) {
+		return "", model.Unauthorized("TOTP 验证码错误")
+	}
+	s.cache.Set(ctx, usedKey, []byte("1"), totpUsedTTL)
+
+	return s.issueStepUpTicket(ctx, userID)
+}
+
+// issueStepUpTicket 生成一次性 step-up 票据并登记到 cache（与用户绑定）。
+func (s *ServiceImpl) issueStepUpTicket(ctx context.Context, userID uint64) (string, error) {
 	ticket, err := security.RandomToken(stepUpTicketBytes)
 	if err != nil {
 		return "", model.Internal(err)
 	}
 	s.cache.Set(ctx, fmt.Sprintf(stepUpKeyFmt, ticket),
-		[]byte(strconv.FormatUint(principal.User.ID, 10)), s.stepUpTTL)
+		[]byte(strconv.FormatUint(userID, 10)), s.stepUpTTL)
 	return ticket, nil
+}
+
+// RevokeSession 把访问令牌的 jti 写入黑名单，使其立即失效（登出、改密）。
+// TTL 取令牌剩余有效期（exp - now）；令牌已过期时无需写黑名单，幂等返回 nil。
+// 说明：auth.Service 已冻结、无法新增方法，本方法由 httpapi 通过类型断言调用。
+func (s *ServiceImpl) RevokeSession(ctx context.Context, accessToken string) error {
+	raw := strings.TrimSpace(accessToken)
+	if raw == "" {
+		return model.Unauthorized("缺少访问令牌")
+	}
+	now := s.now()
+	claims, err := parseClaims(s.jwtSecret, raw, now)
+	if err != nil {
+		if errors.Is(err, errTokenExpired) {
+			return nil // 已过期的令牌本就不被接受，无需再吊销
+		}
+		return model.Unauthorized("会话令牌无效")
+	}
+	if claims.JTI == "" {
+		return nil // 无 jti 的旧格式令牌无法定位，按幂等处理
+	}
+	ttl := time.Unix(claims.ExpiresAt, 0).Sub(now)
+	if ttl <= 0 {
+		return nil
+	}
+	s.cache.Set(ctx, fmt.Sprintf(jtiBlacklistKeyFmt, claims.JTI), []byte("1"), ttl)
+	s.log.Info("session revoked",
+		slog.Uint64("user_id", claims.UserID),
+		slog.String("jti", observability.MaskKey(claims.JTI)),
+		slog.Int64("ttl_seconds", int64(ttl.Seconds())))
+	return nil
+}
+
+// ---------------------------------------------------------------- TOTP 绑定
+
+// totpRecord TOTP 绑定状态。存储位置：Settings 键 totp:{userID}（JSON）。
+// 选择依据：model.User 没有 TOTP 字段且 model 已冻结，按 CONTRACTS v1.1 第 6 条用 Settings 承载；
+// 该键只包含用户自助安全的非资金数据，不涉及冻结表的字段变更。
+type totpRecord struct {
+	Secret    string    `json:"secret"`
+	Enabled   bool      `json:"enabled"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// loadTOTPRecord 读取 TOTP 绑定记录；未绑定返回 model.ErrNoRows。
+func (s *ServiceImpl) loadTOTPRecord(ctx context.Context, userID uint64) (totpRecord, error) {
+	raw, err := s.st.Settings().Get(ctx, fmt.Sprintf(totpSettingsKeyFmt, userID))
+	if err != nil {
+		if isNotFound(err) {
+			return totpRecord{}, model.ErrNoRows
+		}
+		return totpRecord{}, err
+	}
+	if strings.TrimSpace(raw) == "" {
+		return totpRecord{}, model.ErrNoRows
+	}
+	var rec totpRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		return totpRecord{}, fmt.Errorf("auth: decode totp record of user %d: %w", userID, err)
+	}
+	if rec.Secret == "" && !rec.Enabled {
+		return totpRecord{}, model.ErrNoRows
+	}
+	return rec, nil
+}
+
+// saveTOTPRecord 覆盖写入 TOTP 绑定记录。
+func (s *ServiceImpl) saveTOTPRecord(ctx context.Context, userID uint64, rec totpRecord) error {
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return s.st.Settings().Set(ctx, fmt.Sprintf(totpSettingsKeyFmt, userID), string(raw))
+}
+
+// EnableTOTP 为用户绑定（或轮换）TOTP 密钥并置为启用。
+// 密钥格式非法返回 400；用户不存在返回 404。调用方必须先完成一次动态码校验。
+// 该方法是 ServiceImpl 的扩展方法（auth.Service 冻结，不能新增接口方法）。
+func (s *ServiceImpl) EnableTOTP(ctx context.Context, userID uint64, secret string) error {
+	if userID == 0 {
+		return model.BadRequest("用户 ID 不能为空")
+	}
+	norm, err := normalizeTOTPSecret(secret)
+	if err != nil {
+		return model.BadRequest("TOTP 密钥格式非法（需 base32 编码，至少 80 bit）").WithParam("secret")
+	}
+	if _, err := s.st.Users().GetByID(ctx, userID); err != nil {
+		if isNotFound(err) {
+			return model.NotFound("用户不存在")
+		}
+		return model.Internal(err)
+	}
+
+	rec := totpRecord{CreatedAt: s.now().UTC()}
+	if old, lerr := s.loadTOTPRecord(ctx, userID); lerr == nil {
+		if !old.CreatedAt.IsZero() {
+			rec.CreatedAt = old.CreatedAt
+		}
+	} else if !errors.Is(lerr, model.ErrNoRows) {
+		return model.Internal(lerr)
+	}
+	rec.Secret = norm
+	rec.Enabled = true
+	if err := s.saveTOTPRecord(ctx, userID, rec); err != nil {
+		return model.Internal(err)
+	}
+	// 注意：密钥绝不写日志，只记录动作与用户。
+	s.log.Info("totp enabled", slog.Uint64("user_id", userID))
+	return nil
+}
+
+// DisableTOTP 关闭 TOTP 并清空密钥（幂等：未绑定时直接返回成功）。
+// 该方法是 ServiceImpl 的扩展方法（auth.Service 冻结，不能新增接口方法）。
+func (s *ServiceImpl) DisableTOTP(ctx context.Context, userID uint64) error {
+	if userID == 0 {
+		return model.BadRequest("用户 ID 不能为空")
+	}
+	rec, err := s.loadTOTPRecord(ctx, userID)
+	if err != nil {
+		if errors.Is(err, model.ErrNoRows) {
+			return nil
+		}
+		return model.Internal(err)
+	}
+	rec.Secret = ""
+	rec.Enabled = false
+	rec.CreatedAt = s.now().UTC()
+	if err := s.saveTOTPRecord(ctx, userID, rec); err != nil {
+		return model.Internal(err)
+	}
+	s.log.Info("totp disabled", slog.Uint64("user_id", userID))
+	return nil
+}
+
+// TOTPStatus 查询绑定状态；未绑定返回 (false, "", nil)。
+// 密钥仅在服务内部使用，HTTP 层不得把它回显给客户端。
+// 该方法是 ServiceImpl 的扩展方法（auth.Service 冻结，不能新增接口方法）。
+func (s *ServiceImpl) TOTPStatus(ctx context.Context, userID uint64) (bool, string, error) {
+	rec, err := s.loadTOTPRecord(ctx, userID)
+	if err != nil {
+		if errors.Is(err, model.ErrNoRows) {
+			return false, "", nil
+		}
+		return false, "", model.Internal(err)
+	}
+	return rec.Enabled && rec.Secret != "", rec.Secret, nil
 }
 
 // VerifyStepUp 校验 step-up 票据是否有效；若 ctx 已挂 Principal 则同时核对用户归属。

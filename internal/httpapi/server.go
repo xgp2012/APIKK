@@ -95,6 +95,10 @@ func (s *Server) Router() http.Handler {
 		cp.Handle("/api/v1/*", http.HandlerFunc(s.serveControlPlane))
 	})
 
+	// 静态站点（可选）：配置 server.static_dir 时由本进程同源托管 Nuxt 产物。
+	// chi 的静态段优先于通配符，因此 /v1、/api 不会被静态路由抢走。
+	s.mountStaticSite(r)
+
 	s.mountExtra(r)
 	return r
 }

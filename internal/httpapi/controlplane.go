@@ -49,6 +49,11 @@ func (s *Server) mountControlPlane() http.Handler {
 			r.Patch("/user/me", s.handlePatchMe)
 			r.Post("/user/password", s.handleChangePassword)
 			r.Get("/user/dashboard", s.handleDashboard)
+			// 两步验证（TOTP）自助绑定：对象级鉴权即当前登录用户本人。
+			r.Post("/user/totp/setup", s.handleTOTPSetup)
+			r.Post("/user/totp/enable", s.handleTOTPEnable)
+			r.Post("/user/totp/disable", s.handleTOTPDisable)
+			r.Get("/user/totp", s.handleTOTPStatus)
 
 			// 令牌
 			r.Get("/tokens", s.handleListTokens)

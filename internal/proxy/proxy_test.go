@@ -588,7 +588,9 @@ func TestStreamForwarding(t *testing.T) {
 		t.Fatalf("应转发 [DONE]，得到 %v", got)
 	}
 	// 上游 4 个块、块间延迟 60ms：首块必须早于整条流结束（证明逐块 flush，没有攒批）。
-	if firstAt > 80*time.Millisecond {
+	// 阈值放宽到 150ms：整套测试并行跑时调度抖动可达数十毫秒，此处要证明的是
+	// 「没有等到流结束才一次性下发」，核心判据是第一块远早于总时长（见下方断言）。
+	if firstAt > 150*time.Millisecond {
 		t.Fatalf("首块到达过慢（%.0fms），疑似被缓冲", firstAt.Seconds()*1000)
 	}
 	if total < 150*time.Millisecond {

@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------------------
+﻿# ---------------------------------------------------------------------------
 # GateHub Windows 本地开发脚本（等价于 Makefile 目标，供没有 make 的机器使用）
 #
 #   pwsh -File scripts/dev.ps1 run        启动网关（内存存储，零外部依赖）
@@ -16,7 +16,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('run', 'build', 'test', 'gc', 'web', 'clean', 'doctor')]
+    [ValidateSet('run', 'build', 'test', 'gc', 'web', 'clean', 'doctor', 'smoke')]
     [string]$Action = 'run',
 
     [string]$Config = 'config.local.yaml',
@@ -183,6 +183,22 @@ function Invoke-Doctor {
     }
 }
 
+# ---------------------------------------------------------------------------
+# smoke：三级验收（冒烟 → 数据面端到端 → 商业化端到端）
+# ---------------------------------------------------------------------------
+function Invoke-Smoke {
+    Invoke-Build
+    $scripts = @('tests/smoke.ps1', 'tests/e2e-chat.ps1', 'tests/e2e-commerce.ps1')
+    foreach ($s in $scripts) {
+        $full = Join-Path $RepoRoot $s
+        if (-not (Test-Path $full)) { Write-Warn2 "跳过缺失脚本 $s"; continue }
+        Write-Step "执行 $s"
+        & powershell -ExecutionPolicy Bypass -File $full
+        if ($LASTEXITCODE -ne 0) { Fail "$s 未通过（exit=$LASTEXITCODE）" }
+    }
+    Write-Ok '三级验收全部通过'
+}
+
 switch ($Action) {
     'run' { Invoke-Run }
     'build' { Invoke-Build }
@@ -191,5 +207,6 @@ switch ($Action) {
     'web' { Invoke-Web }
     'clean' { Invoke-Clean }
     'doctor' { Invoke-Doctor }
-    default { Fail "未知动作 $Action（可用：run|build|test|gc|web|clean|doctor）" }
+    'smoke' { Invoke-Smoke }
+    default { Fail "未知动作 $Action（可用：run|build|test|gc|web|clean|doctor|smoke）" }
 }
