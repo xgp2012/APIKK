@@ -1,0 +1,22 @@
+# 统一行尾：源码与脚本用 LF，Windows 批处理/.ps1 用 CRLF
+* text=auto eol=lf
+*.go text eol=lf
+*.sh text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.ts text eol=lf
+*.vue text eol=lf
+*.json text eol=lf
+*.ps1 text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制不参与行尾转换
+*.exe binary
+*.png binary
+*.jpg binary
+*.woff2 binary
+*.ico binary
+*.pdf binary
