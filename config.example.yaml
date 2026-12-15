@@ -20,6 +20,9 @@ server:
   trust_cdn_segments: true
   origin_token_file: /etc/gatehub/origin.token
   cors_allow_origins: ["https://www.example.com", "https://console.example.com"]
+  # 安全：只允许渠道 base_url 指向 https 公网地址（SSRF 防线）。
+  # 仅在「本地联调」或「纯内网部署（vLLM/Ollama）」时置 true，云元数据地址始终拒绝。
+  allow_private_upstream: false
 
 store:
   driver: mysql
