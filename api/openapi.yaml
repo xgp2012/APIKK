@@ -1,0 +1,1112 @@
+openapi: 3.1.0
+info:
+  title: GateHub 管理 API
+  version: 1.0.0
+  description: |
+    GateHub 控制面 API（用户台 + 管理台）。数据面（/v1/*）为 OpenAI / Anthropic / Gemini 兼容协议，
+    不复用本契约，见 plan.md 第 8.1 节。
+
+    - 鉴权：`Authorization: Bearer <access_token>`（JWT，15 分钟）
+    - 刷新：`POST /auth/refresh`（刷新令牌轮换，重放即全端下线）
+    - 敏感操作（提现/改密/查看完整 Key/导出/删号/关 2FA）需 `X-Step-Up-Ticket`
+    - 金额单位：请求响应中的 `*_yuan` 为「元」字符串（两位小数）；内部一律微元整数
+servers:
+  - url: https://console.example.com/api/v1
+    description: 控制台同域反代（推荐，零 CORS）
+  - url: https://api.example.com/api/v1
+    description: 独立 API 域名（需 CORS 白名单）
+tags:
+  - name: auth
+  - name: user
+  - name: tokens
+  - name: usage
+  - name: billing
+  - name: commerce
+  - name: admin
+
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: 注册
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 3, maxLength: 32 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 72 }
+                aff_code: { type: string, description: 邀请码（8 位） }
+      responses:
+        '200': { $ref: '#/components/responses/Tokens' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: 登录（用户名或邮箱）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account, password]
+              properties:
+                account: { type: string }
+                password: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/Tokens' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: 刷新会话（轮换刷新令牌）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/Tokens' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: 注销
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        '204': { description: 已注销 }
+
+  /user/me:
+    get:
+      tags: [user]
+      summary: 当前用户
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [user]
+      summary: 修改资料
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username: { type: string }
+                email: { type: string, format: email }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+
+  /user/password:
+    post:
+      tags: [user]
+      summary: 修改密码（需 step-up）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [old_password, new_password]
+              properties:
+                old_password: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        '204': { description: 已修改，全部刷新令牌失效 }
+        '400': { $ref: '#/components/responses/Error' }
+
+  /user/dashboard:
+    get:
+      tags: [user]
+      summary: 控制台首页数据
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  quota_available: { type: integer, description: 微元 }
+                  today:
+                    $ref: '#/components/schemas/UsageSummary'
+                  recent_orders:
+                    type: array
+                    items: { $ref: '#/components/schemas/Order' }
+
+  /tokens:
+    get:
+      tags: [tokens]
+      summary: 我的令牌列表
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Token' }
+                  total: { type: integer }
+    post:
+      tags: [tokens]
+      summary: 创建令牌（明文仅返回一次）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                group: { type: string }
+                quota_limit_yuan: { type: string, description: 留空或 "-1" 为无限 }
+                rate_limit_qps: { type: integer, minimum: 0 }
+                expires_at: { type: string, format: date-time }
+                allowed_models:
+                  type: array
+                  items: { type: string }
+                allowed_ips:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: 创建成功（key 只出现这一次）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { $ref: '#/components/schemas/Token' }
+                  key: { type: string, description: "sk-...（仅本次返回）" }
+
+  /tokens/{id}:
+    patch:
+      tags: [tokens]
+      summary: 修改令牌
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                status: { type: integer, enum: [1, 2] }
+                quota_limit_yuan: { type: string }
+                rate_limit_qps: { type: integer }
+                allowed_models: { type: array, items: { type: string } }
+                allowed_ips: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Token' }
+    delete:
+      tags: [tokens]
+      summary: 删除令牌
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: 已删除 }
+
+  /tokens/{id}/rotate:
+    post:
+      tags: [tokens]
+      summary: 轮换令牌密钥
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 新密钥
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { type: string }
+
+  /usage/logs:
+    get:
+      tags: [usage]
+      summary: 用量明细
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: model, in: query, schema: { type: string } }
+        - { name: token_id, in: query, schema: { type: string } }
+        - { name: only_error, in: query, schema: { type: boolean } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/UsageLog' }
+                  total: { type: integer }
+
+  /usage/summary:
+    get:
+      tags: [usage]
+      summary: 用量聚合
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: granularity, in: query, schema: { type: string, enum: [hour, day], default: day } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UsageSummary' }
+
+  /pricing:
+    get:
+      tags: [billing]
+      summary: 分组价格表
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  groups:
+                    type: array
+                    items: { $ref: '#/components/schemas/UserGroup' }
+                  prices:
+                    type: array
+                    items: { $ref: '#/components/schemas/Pricing' }
+                  updated_at: { type: string, format: date-time }
+
+  /models:
+    get:
+      tags: [billing]
+      summary: 模型目录
+      parameters:
+        - { name: public, in: query, schema: { type: boolean, default: true } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ModelInfo' }
+
+  /orders:
+    get:
+      tags: [commerce]
+      summary: 我的订单
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Order' }
+                  total: { type: integer }
+    post:
+      tags: [commerce]
+      summary: 创建充值订单
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_yuan, pay_method]
+              properties:
+                amount_yuan: { type: string, description: 例如 "100.00"，最低 1 元 }
+                pay_method: { type: string, enum: [alipay, wxpay, qqpay, usdt, bank, manual] }
+                kind: { type: string, enum: [recharge, subscription], default: recharge }
+      responses:
+        '200':
+          description: 订单已创建
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order: { $ref: '#/components/schemas/Order' }
+                  pay_url: { type: string, description: 易支付跳转地址；manual 时为空 }
+                  pay_form:
+                    type: object
+                    additionalProperties: { type: string }
+                    description: 需要 POST 提交的表单字段
+
+  /orders/{no}:
+    get:
+      tags: [commerce]
+      summary: 订单详情
+      parameters:
+        - { name: no, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+
+  /orders/{no}/cancel:
+    post:
+      tags: [commerce]
+      summary: 取消未支付订单
+      parameters:
+        - { name: no, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: 已取消 }
+
+  /redemptions/redeem:
+    post:
+      tags: [commerce]
+      summary: 兑换卡密
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, description: "GH-XXXX-XXXX-XXXX" }
+      responses:
+        '200':
+          description: 兑换成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  credit_yuan: { type: string }
+                  quota_available: { type: integer, description: 微元 }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /pay/epay/notify:
+    post:
+      tags: [commerce]
+      summary: 易支付异步回调（验签 + 幂等入账）
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: { type: string }
+      responses:
+        '200':
+          description: 必须返回纯文本 success
+          content:
+            text/plain:
+              schema: { type: string, example: success }
+
+  /affiliate/summary:
+    get:
+      tags: [commerce]
+      summary: 分销概览
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invite_code: { type: string }
+                  invite_url: { type: string }
+                  level1_count: { type: integer }
+                  level2_count: { type: integer }
+                  settled_micro: { type: integer }
+                  pending_micro: { type: integer }
+
+  /affiliate/commissions:
+    get:
+      tags: [commerce]
+      summary: 佣金流水
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Commission' }
+                  total: { type: integer }
+
+  /withdrawals:
+    get:
+      tags: [commerce]
+      summary: 我的提现记录
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Withdrawal' }
+                  total: { type: integer }
+    post:
+      tags: [commerce]
+      summary: 申请提现（需 step-up）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_yuan, method, account]
+              properties:
+                amount_yuan: { type: string }
+                method: { type: string, enum: [alipay, wxpay, bank, usdt] }
+                account: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: 已提交审批
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Withdrawal' }
+
+  /invoices:
+    get:
+      tags: [commerce]
+      summary: 我的发票申请
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Invoice' }
+                  total: { type: integer }
+    post:
+      tags: [commerce]
+      summary: 申请发票
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_nos, title_type, title, email]
+              properties:
+                order_nos:
+                  type: array
+                  items: { type: string }
+                title_type: { type: string, enum: [personal, company] }
+                title: { type: string }
+                tax_no: { type: string }
+                email: { type: string, format: email }
+      responses:
+        '200':
+          description: 已提交
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
+
+  /notifications:
+    get:
+      tags: [user]
+      summary: 站内信
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Notification' }
+                  total: { type: integer }
+
+  /notifications/read:
+    post:
+      tags: [user]
+      summary: 标记已读
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: integer } }
+      responses:
+        '204': { description: OK }
+
+  /admin/users:
+    get:
+      tags: [admin]
+      summary: 用户列表
+      parameters:
+        - { name: keyword, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: integer } }
+        - { name: group, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/User' }
+                  total: { type: integer }
+
+  /admin/users/{id}:
+    patch:
+      tags: [admin]
+      summary: 修改用户（分组/额度/状态）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                group: { type: string }
+                status: { type: integer, enum: [1, 2, 3] }
+                quota_delta_yuan: { type: string, description: 正负均可，写审计 }
+                role: { type: string, enum: [user, admin] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+    delete:
+      tags: [admin]
+      summary: 注销用户（需 root 或 step-up）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: 已匿名化注销 }
+
+  /admin/channels:
+    get:
+      tags: [admin]
+      summary: 渠道列表（密钥永远脱敏）
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Channel' }
+    post:
+      tags: [admin]
+      summary: 创建渠道
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, type, base_url, api_key]
+              properties:
+                name: { type: string }
+                type: { type: string, enum: [openai, anthropic, gemini, azure, custom, openai_compatible] }
+                base_url: { type: string, format: uri }
+                api_key: { type: string, description: 提交后用 AES-256-GCM 加密落库 }
+                groups: { type: array, items: { type: string } }
+                models: { type: array, items: { type: string } }
+                priority: { type: integer, default: 0 }
+                weight: { type: integer, default: 100 }
+                max_conns: { type: integer, default: 0 }
+                timeout_ms: { type: integer, default: 60000 }
+                proxy_url: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+
+  /admin/channels/{id}:
+    patch:
+      tags: [admin]
+      summary: 修改渠道
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: OK }
+    delete:
+      tags: [admin]
+      summary: 删除渠道
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '204': { description: OK }
+
+  /admin/channels/{id}/test:
+    post:
+      tags: [admin]
+      summary: 渠道连通性测试（服务端代发，密钥不出进程）
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  latency_ms: { type: integer }
+                  models_count: { type: integer }
+                  error: { type: string }
+
+  /admin/models:
+    get:
+      tags: [admin]
+      summary: 模型目录（含未公开）
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ModelInfo' }
+    post:
+      tags: [admin]
+      summary: 上架/更新模型
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ModelInfo' }
+      responses:
+        '200': { description: OK }
+
+  /admin/pricing:
+    get:
+      tags: [admin]
+      summary: 定价列表
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Pricing' }
+    post:
+      tags: [admin]
+      summary: 改价（需 root 或 step-up，改后触发 revalidate + CDN purge）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Pricing' }
+      responses:
+        '200': { description: OK }
+
+  /admin/orders:
+    get:
+      tags: [admin]
+      summary: 订单列表
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Order' }
+                  total: { type: integer }
+
+  /admin/orders/{no}/credit:
+    post:
+      tags: [admin]
+      summary: 手动补单入账
+      parameters:
+        - { name: no, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: OK }
+
+  /admin/orders/{no}/refund:
+    post:
+      tags: [admin]
+      summary: 退款（需 root 或 step-up）
+      parameters:
+        - { name: no, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: OK }
+
+  /admin/redemptions/batch:
+    post:
+      tags: [admin]
+      summary: 批量生成卡密（明文只返回一次）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [count, credit_yuan, batch_no]
+              properties:
+                count: { type: integer, minimum: 1, maximum: 10000 }
+                credit_yuan: { type: string }
+                batch_no: { type: string }
+                expires_at: { type: string, format: date-time }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch_no: { type: string }
+                  codes:
+                    type: array
+                    items: { type: string }
+
+  /admin/logs:
+    get:
+      tags: [admin]
+      summary: 审计日志
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditLog' }
+                  total: { type: integer }
+
+  /admin/stats:
+    get:
+      tags: [admin]
+      summary: 仪表盘统计
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  today_requests: { type: integer }
+                  today_tokens: { type: integer }
+                  today_cost_micro: { type: integer }
+                  channel_health:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        channel_id: { type: integer }
+                        state: { type: integer, description: "0 closed / 1 open" }
+                        error_rate: { type: number }
+
+  /admin/settings:
+    get:
+      tags: [admin]
+      summary: 系统设置
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+    patch:
+      tags: [admin]
+      summary: 修改设置（需 root 或 step-up）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200': { description: OK }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Tokens:
+      description: 会话令牌
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Tokens' }
+    Error:
+      description: 统一错误体
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            message: { type: string }
+            type: { type: string }
+            code: { type: string }
+            param: { type: string }
+    Tokens:
+      type: object
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        token_type: { type: string, example: Bearer }
+        expires_at: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/User' }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        email: { type: string, nullable: true }
+        role: { type: string, enum: [user, admin, root] }
+        group: { type: string }
+        status: { type: integer, enum: [1, 2, 3] }
+        quota_available: { type: integer, description: 微元 }
+        quota_consumed: { type: integer, description: 微元 }
+        invite_code: { type: string }
+        created_at: { type: string, format: date-time }
+    UserGroup:
+      type: object
+      properties:
+        name: { type: string }
+        display_name: { type: string }
+        ratio: { type: number }
+        rpm_limit: { type: integer }
+        tpm_limit: { type: integer }
+    Token:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        key_prefix: { type: string, example: "sk-abc12345" }
+        group: { type: string, nullable: true }
+        status: { type: integer, enum: [1, 2, 3, 4] }
+        quota_limit: { type: integer, description: "-1 为无限" }
+        quota_used: { type: integer }
+        rate_limit_qps: { type: integer }
+        expires_at: { type: string, format: date-time, nullable: true }
+        allowed_models: { type: array, items: { type: string } }
+        allowed_ips: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        accessed_at: { type: string, format: date-time, nullable: true }
+    UsageLog:
+      type: object
+      properties:
+        request_id: { type: string }
+        model_slug: { type: string }
+        group: { type: string }
+        is_stream: { type: boolean }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+        cost_micro: { type: integer }
+        usage_estimated: { type: boolean }
+        status_code: { type: integer }
+        error_code: { type: string }
+        latency_ms: { type: integer }
+        ttft_ms: { type: integer }
+        created_at: { type: string, format: date-time }
+    UsageSummary:
+      type: object
+      properties:
+        requests: { type: integer }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+        cost_micro: { type: integer }
+        errors: { type: integer }
+    Pricing:
+      type: object
+      properties:
+        model_slug: { type: string }
+        group: { type: string }
+        mode: { type: string, enum: [per_token, per_call, per_second, tiered] }
+        price_input: { type: integer, description: 微元 / 1K tokens }
+        price_output: { type: integer }
+        price_cache_read: { type: integer }
+        price_reasoning: { type: integer }
+        price_per_call: { type: integer }
+        effective_from: { type: string, format: date-time }
+    ModelInfo:
+      type: object
+      properties:
+        slug: { type: string }
+        display_name: { type: string }
+        provider: { type: string }
+        modality: { type: string }
+        context_len: { type: integer, nullable: true }
+        max_output: { type: integer, nullable: true }
+        features: { type: array, items: { type: string } }
+        is_public: { type: boolean }
+        seo_title: { type: string }
+        seo_desc: { type: string }
+        sort_order: { type: integer }
+    Order:
+      type: object
+      properties:
+        order_no: { type: string }
+        kind: { type: string }
+        amount_micro: { type: integer }
+        credit_micro: { type: integer }
+        pay_method: { type: string }
+        provider: { type: string }
+        status: { type: string, enum: [created, pending, paid, closed, refunded, failed] }
+        paid_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+    Commission:
+      type: object
+      properties:
+        level: { type: integer }
+        amount_micro: { type: integer }
+        state: { type: string, enum: [pending, settled, reversed] }
+        created_at: { type: string, format: date-time }
+    Withdrawal:
+      type: object
+      properties:
+        amount_micro: { type: integer }
+        method: { type: string }
+        status: { type: string, enum: [applied, approved, rejected, paid] }
+        created_at: { type: string, format: date-time }
+    Invoice:
+      type: object
+      properties:
+        order_ids: { type: array, items: { type: string } }
+        title_type: { type: string, enum: [personal, company] }
+        title: { type: string }
+        amount_micro: { type: integer }
+        status: { type: string, enum: [applied, issuing, issued, rejected] }
+        file_url: { type: string, nullable: true }
+    Notification:
+      type: object
+      properties:
+        title: { type: string }
+        body: { type: string }
+        read_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+    Channel:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        type: { type: string }
+        base_url: { type: string }
+        api_key_masked: { type: string, example: "sk-****abcd" }
+        groups: { type: array, items: { type: string } }
+        priority: { type: integer }
+        weight: { type: integer }
+        status: { type: integer, enum: [1, 2, 3] }
+        last_tested_at: { type: string, format: date-time, nullable: true }
+        last_error: { type: string, nullable: true }
+    AuditLog:
+      type: object
+      properties:
+        actor_id: { type: integer, nullable: true }
+        action: { type: string }
+        target: { type: string }
+        ip: { type: string }
+        detail: { type: string }
+        created_at: { type: string, format: date-time }
+security:
+  - bearerAuth: []

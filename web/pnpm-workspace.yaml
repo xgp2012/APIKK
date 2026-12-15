@@ -1,0 +1,9 @@
+# pnpm 11 起，pnpm 配置统一放在 pnpm-workspace.yaml（package.json 的 "pnpm" 字段不再生效）
+# allowBuilds：允许这些依赖执行原生构建脚本
+#   better-sqlite3 —— @nuxt/content 的内容数据库（必须）
+#   esbuild / sharp / unrs-resolver —— 构建期二进制（可选，构建工具链需要）
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  sharp: true
+  unrs-resolver: true

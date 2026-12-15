@@ -1,0 +1,49 @@
+[Unit]
+# GateHub 前端（Nuxt 4 / Nitro node-server）：SSR + ISR，监听 127.0.0.1:8421。
+# 只有 full 形态需要 Node；lite 形态把预渲染产物 go:embed 进网关二进制，无本 unit。
+# 由 Caddy 反代 /console/* /admin/* / 静态预渲染目录；/api/* 直通网关。
+Description=GateHub Web (Nuxt Nitro node-server)
+Documentation=https://example.com/docs/ops
+After=network-online.target gatehub-gateway.service
+Wants=network-online.target gatehub-gateway.service
+RequiresMountsFor=/opt/gatehub/web
+
+[Service]
+Type=exec
+User=@GATEHUB_USER@
+Group=@GATEHUB_USER@
+WorkingDirectory=/opt/gatehub/web
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8421
+Environment=NITRO_PORT=8421
+Environment=NITRO_HOST=127.0.0.1
+Environment=NODE_OPTIONS=--max-old-space-size=512
+ExecStart=/usr/bin/node /opt/gatehub/web/server/index.mjs
+KillSignal=SIGTERM
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+LimitNOFILE=16384
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0027
+# 只读前端产物：ReadOnlyPaths 之外一律不可写（Nitro 不需要写盘）
+ReadOnlyPaths=/opt/gatehub/web
+ReadWritePaths=@GATEHUB_LOG@
+LogsDirectory=@GATEHUB_LOG@
+LogsDirectoryMode=0750
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

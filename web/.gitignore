@@ -1,0 +1,23 @@
+# Nuxt / Nitro 产物
+.output
+.data
+.nuxt
+dist
+.nitro
+.cache
+
+# 依赖
+node_modules
+
+# 环境变量
+.env
+.env.*
+!.env.example
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea
+.vscode/*
+!.vscode/extensions.json
+*.log

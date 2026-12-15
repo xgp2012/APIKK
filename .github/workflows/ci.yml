@@ -1,0 +1,206 @@
+# ---------------------------------------------------------------------------
+# GateHub CI（plan 17 测试策略 / 22 节 M0 验收）
+#
+#   lint    gofmt -l 检查 + go vet
+#   test    go test ./... -coverprofile + 覆盖率摘要（quota/billing/payment 目标 ≥85%）
+#   build   GOOS=linux × GOARCH=amd64/arm64 三轮，各产 3 个静态二进制
+#   web     pnpm install + pnpm build（前端稳定前 continue-on-error）
+#   e2e     scripts/e2e-install.sh（debian:12 容器冒烟，可选）
+#
+# 约定：所有 Action 固定到主版本 tag；发布签名只在 tag 触发的受保护 workflow 中做（plan 14.9）。
+# ---------------------------------------------------------------------------
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.24"
+  NODE_VERSION: "20"
+  PNPM_VERSION: "9"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # -------------------------------------------------------------------------
+  # 静态检查
+  # -------------------------------------------------------------------------
+  lint:
+    name: lint（gofmt + go vet）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: gofmt 检查（不允许有未格式化的文件）
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l . | grep -v '^web/' || true)"
+          if [ -n "${unformatted}" ]; then
+            echo "以下文件未按 gofmt 格式化，请本地执行 make fmt 后提交："
+            echo "${unformatted}"
+            exit 1
+          fi
+          echo "gofmt 检查通过"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go mod 校验（go.sum 必须完整）
+        run: go mod verify
+
+  # -------------------------------------------------------------------------
+  # 单元测试 + 覆盖率
+  # -------------------------------------------------------------------------
+  test:
+    name: test（go test ./... + 覆盖率摘要）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: 准备覆盖率目录
+        run: mkdir -p coverage
+
+      - name: go test ./... -coverprofile
+        run: go test ./... -count=1 -coverprofile=coverage/cover.out -covermode=atomic
+
+      - name: 覆盖率摘要（总计 + 关键包）
+        run: |
+          set -euo pipefail
+          go tool cover -func=coverage/cover.out > coverage/summary.txt
+          echo "===== 覆盖率总计 ====="
+          tail -n 1 coverage/summary.txt
+          echo "===== 关键包（目标 ≥85%）====="
+          grep -E 'internal/(quota|billing|payment|security)/' coverage/summary.txt || true
+          {
+            echo "### 覆盖率"
+            echo '```'
+            tail -n 1 coverage/summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传覆盖率报告
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # 交叉编译（amd64 / arm64）
+  # -------------------------------------------------------------------------
+  build:
+    name: build（linux/${{ matrix.goarch }}）
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: 构建三个静态二进制
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/${{ matrix.goarch }}
+          VERSION="${GITHUB_REF_NAME:-0.1.0}"
+          LDFLAGS="-s -w -X main.version=${VERSION}"
+          go build -trimpath -ldflags "${LDFLAGS}" -o "dist/${{ matrix.goarch }}/gatehub" ./cmd/gateway
+          go build -trimpath -ldflags "${LDFLAGS}" -o "dist/${{ matrix.goarch }}/gatehub-worker" ./cmd/worker
+          go build -trimpath -ldflags "${LDFLAGS}" -o "dist/${{ matrix.goarch }}/gatehubctl" ./cmd/cli
+          sha256sum dist/${{ matrix.goarch }}/* > "dist/${{ matrix.goarch }}/SHA256SUMS"
+          cat "dist/${{ matrix.goarch }}/SHA256SUMS"
+
+      - name: 上传制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: gatehub-linux-${{ matrix.goarch }}
+          path: dist/${{ matrix.goarch }}/
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # 前端（Nuxt）：镜像构建稳定前允许失败
+  # -------------------------------------------------------------------------
+  web:
+    name: web（pnpm install + pnpm build）
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: pnpm build（NITRO_PRESET=node-server）
+        run: pnpm build
+        env:
+          NUXT_PUBLIC_SITE_URL: https://www.example.com
+          NITRO_PRESET: node-server
+
+      - name: 上传前端产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-output
+          path: web/.output/
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # 一键安装 e2e（debian:12 容器，可选）
+  # -------------------------------------------------------------------------
+  e2e-install:
+    name: e2e-install（debian:12 冒烟）
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    needs: [build]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: 运行 scripts/e2e-install.sh
+        env:
+          E2E_INSTALL_TIMEOUT: "900"
+        run: bash scripts/e2e-install.sh

@@ -1,0 +1,329 @@
+# GATEHUB-MANAGED —— 本文件由 deploy/install.sh 渲染并安装到 /etc/caddy/Caddyfile
+# 占位域名 example.com 由安装脚本替换为真实域名；手工改请保留首行标记，否则升级时会被备份覆盖。
+#
+# 拓扑（plan 16.1 / 16.7）：
+#   Internet ── Caddy :443 ──┬── /v1/*, /api/*      → 127.0.0.1:8420（gateway，SSE 不缓冲、不压缩）
+#                            ├── /console/*, /admin/* → 127.0.0.1:8421（Nuxt Nitro，noindex）
+#                            └── 预渲染静态（/ /pricing /docs /models …）→ .output/public 直出 + 缓存头
+
+# ---------------------------------------------------------------------------
+# 全局选项
+# ---------------------------------------------------------------------------
+{
+	# ACME 证书通知邮箱（install.sh 用 --admin-email 替换）
+	email ops@example.com
+	# 管理 API 只监听本机（供 systemctl reload / 容器 healthcheck）
+	admin localhost:2019
+	# 结构化访问日志（fail2ban、CDN 观测、审计取用）
+	log default {
+		format json
+		level INFO
+	}
+	servers {
+		# 只有来自本机/内网的转发头才可信（plan 14.5：未命中信任段的 XFF 一律忽略）
+		trusted_proxies static 127.0.0.1/32 ::1/128
+		# TLS 1.2+ 与 HTTP/3；OCSP stapling 默认开启
+		protocols h1 h2 h3
+	}
+}
+
+# ---------------------------------------------------------------------------
+# 片段：缓存头（必须与 plan 16.7 缓存策略表逐行一致，CDN 规则也要照抄）
+# ---------------------------------------------------------------------------
+(cache_immutable) {
+	header Cache-Control "public, max-age=31536000, immutable"
+}
+
+(cache_html) {
+	# 营销/文档/法务/博客：边缘 5 分钟 + SWR 1 天（改价 purge 或自然过期）
+	header Cache-Control "public, s-maxage=300, stale-while-revalidate=86400"
+}
+
+(cache_models) {
+	header Cache-Control "public, s-maxage=600, stale-while-revalidate=3600"
+}
+
+(cache_sitemap) {
+	header Cache-Control "public, s-maxage=3600"
+}
+
+# 安全响应头（HSTS + CSP 基础策略 + 关闭 Server 指纹）
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()"
+		# 基础 CSP：仅同源脚本/样式（控制台如需内联样式可放宽 style-src）
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
+		-Server
+	}
+}
+
+# ---------------------------------------------------------------------------
+# 片段：数据面反代（SSE 关键点逐条对应 plan 16.7 的 8 条硬性要求）
+# ---------------------------------------------------------------------------
+(gateway_v1) {
+	# ① 不声明 encode → 该路径永不压缩（text/event-stream 不得被 gzip/br 处理）
+	# ② 响应不缓存、不允许 CDN/中间层改写
+	header Cache-Control "no-store, no-transform"
+	header X-Content-Type-Options "nosniff"
+	reverse_proxy {$GATEHUB_GATEWAY_UPSTREAM:127.0.0.1:8420} {
+		# ③ flush_interval -1 = 关闭响应缓冲，每个 SSE event 立即下发
+		flush_interval -1
+		transport http {
+			dial_timeout 5s
+			# ④ 读超时 600s，与模型最长输出 / LB 配置一致；否则长回答被截断
+			read_timeout 600s
+			write_timeout 600s
+			keepalive 30s
+		}
+		# ⑤ 真实 IP 信任链：Caddy 只接受 trusted_proxies 内的转发头，这里再显式重写一次
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		# ⑥ 回源共享头（仅存于 /etc/gatehub/origin.token，不落日志）
+		header_up X-Origin-Token {file./etc/gatehub/origin.token}
+		header_up Host {host}
+		header_down -Server
+	}
+}
+
+(gateway_api) {
+	# 管理/控制面 API：同域反代（零 CORS），私有且不缓存
+	header Cache-Control "private, no-store"
+	header X-Robots-Tag "noindex, nofollow"
+	reverse_proxy {$GATEHUB_GATEWAY_UPSTREAM:127.0.0.1:8420} {
+		flush_interval -1
+		transport http {
+			dial_timeout 5s
+			read_timeout 60s
+			write_timeout 60s
+		}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up Host {host}
+		header_down -Server
+	}
+}
+
+(web_console) {
+	# Nuxt Nitro（node-server）：SSR/ISR 页面与控制台 SPA
+	header Cache-Control "private, no-store"
+	header X-Robots-Tag "noindex, nofollow"
+	reverse_proxy {$GATEHUB_WEB_UPSTREAM:127.0.0.1:8421} {
+		transport http {
+			dial_timeout 5s
+			read_timeout 60s
+		}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up Host {host}
+		header_down -X-Powered-By
+		header_down -Server
+	}
+}
+
+# ---------------------------------------------------------------------------
+# 主站（单域形态：一个域名同时承载营销页 / API / 控制台 / 后台）
+# ---------------------------------------------------------------------------
+example.com {
+	import security_headers
+
+	# ---- 1) 指标：仅本机与内网（plan 14.5 端口收敛）----
+	handle /metrics {
+		@denied not remote_ip 127.0.0.1/32 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+		respond @denied "403 forbidden：/metrics 仅内网可访问" 403
+		header Cache-Control "no-store, no-transform"
+		reverse_proxy {$GATEHUB_GATEWAY_UPSTREAM:127.0.0.1:8420} {
+			header_up X-Real-IP {remote_host}
+			header_down -Server
+		}
+	}
+
+	# ---- 2) 健康检查：不缓存，直通网关（fail-closed 的 readyz 不被边缘掩盖）----
+	handle /healthz {
+		header Cache-Control "no-store, no-transform"
+		reverse_proxy {$GATEHUB_GATEWAY_UPSTREAM:127.0.0.1:8420} {
+			transport http {
+				read_timeout 10s
+			}
+			header_down -Server
+		}
+	}
+	handle /readyz {
+		header Cache-Control "no-store, no-transform"
+		reverse_proxy {$GATEHUB_GATEWAY_UPSTREAM:127.0.0.1:8420} {
+			transport http {
+				read_timeout 10s
+			}
+			header_down -Server
+		}
+	}
+
+	# ---- 3) 数据面 API：SSE 不缓冲、不压缩、不缓存 ----
+	handle /v1/* {
+		import gateway_v1
+	}
+
+	# ---- 4) 控制面 API ----
+	handle /api/* {
+		import gateway_api
+	}
+
+	# ---- 5) 控制台与后台：noindex + 私有缓存，代理到 Nuxt ----
+	handle /console/* {
+		import web_console
+	}
+	handle /admin/* {
+		import web_console
+		# 管理端加固（plan 14.7）：默认只允许内网；公网需显式放开并配合白名单
+		@admin_public not remote_ip 127.0.0.1/32 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+		respond @admin_public "404 Not Found" 404
+	}
+
+	# ---- 6) 带 hash 的静态资源：1 年 immutable，内容变更即新 URL，无需 purge ----
+	handle /_nuxt/* {
+		import cache_immutable
+		root * /opt/gatehub/web/.output/public
+		encode zstd gzip
+		file_server {
+			precompressed zstd br gzip
+		}
+	}
+	handle /assets/* {
+		import cache_immutable
+		root * /opt/gatehub/web/.output/public
+		encode zstd gzip
+		file_server {
+			precompressed zstd br gzip
+		}
+	}
+	handle /fonts/* {
+		import cache_immutable
+		root * /opt/gatehub/web/.output/public
+		encode zstd gzip
+		file_server
+	}
+	handle /favicon.svg {
+		import cache_immutable
+		root * /opt/gatehub/web/.output/public
+		file_server
+	}
+
+	# ---- 7) 预渲染 HTML 直出（不经过 Node）：按路径组给不同 TTL ----
+	handle {
+		@html path / /pricing /pricing/ /docs/* /legal/* /blog/* /changelog /login /register
+		@models path /models /models/ /models/*
+		@sitemap path /sitemap*.xml /robots.txt
+
+		header @html Cache-Control "public, s-maxage=300, stale-while-revalidate=86400"
+		header @models Cache-Control "public, s-maxage=600, stale-while-revalidate=3600"
+		header @sitemap Cache-Control "public, s-maxage=3600"
+
+		root * /opt/gatehub/web/.output/public
+		encode zstd gzip
+		try_files {path} {path}/index.html {path}.html
+		file_server {
+			precompressed zstd br gzip
+		}
+	}
+}
+
+# >>> OPTIONAL-子域块 —— 五域分离（plan 21.1）。单域安装时 install.sh 删除本段；
+# 需要时以 GATEHUB_SPLIT_DOMAINS=1 安装，并先配好 5 个子域的 DNS 与证书。
+
+# www 只做跳转（静态资源/HTML 缓存都在主域，避免双份缓存与重复 purge）
+www.example.com {
+	import security_headers
+	redir https://example.com{uri} 301
+}
+
+# API 独立域：只有数据面 + 控制面 API（/v1/* 直连、不进 CDN 缓存）
+api.example.com {
+	import security_headers
+	handle /v1/* {
+		import gateway_v1
+	}
+	handle /api/* {
+		import gateway_api
+	}
+	handle /healthz {
+		header Cache-Control "no-store, no-transform"
+		reverse_proxy {$GATEHUB_GATEWAY_UPSTREAM:127.0.0.1:8420}
+	}
+	handle /readyz {
+		header Cache-Control "no-store, no-transform"
+		reverse_proxy {$GATEHUB_GATEWAY_UPSTREAM:127.0.0.1:8420}
+	}
+	handle {
+		respond "404 Not Found" 404
+	}
+}
+
+# 控制台独立域：页面 + 同域 /api 反代（零 CORS）
+console.example.com {
+	import security_headers
+	handle /api/* {
+		import gateway_api
+	}
+	handle /_nuxt/* {
+		import cache_immutable
+		root * /opt/gatehub/web/.output/public
+		encode zstd gzip
+		file_server
+	}
+	handle /console/* {
+		import web_console
+	}
+	handle {
+		import web_console
+	}
+}
+
+# 后台独立域：强制 noindex + IP 白名单（此处按内网放行，公网请另行收敛）
+admin.example.com {
+	import security_headers
+	handle /api/* {
+		import gateway_api
+	}
+	handle /_nuxt/* {
+		import cache_immutable
+		root * /opt/gatehub/web/.output/public
+		encode zstd gzip
+		file_server
+	}
+	handle {
+		@admin_public not remote_ip 127.0.0.1/32 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+		respond @admin_public "404 Not Found" 404
+		import web_console
+	}
+}
+
+# 回源专用域（不进 sitemap/页面/邮件）：只接受 CDN 回源。
+# 说明：共享头 X-Origin-Token 的**校验发生在网关侧**（server.origin_token_file +
+# trusted_proxies），本文件只负责把它透传给上游；再叠加防火墙 allowlist（仅 CDN 段）
+# 或 Cloudflare Authenticated Origin Pulls（mTLS）。两者同时开启时攻击面最小。
+origin-a1b2.example.com {
+	import security_headers
+	handle /v1/* {
+		import gateway_v1
+	}
+	handle /api/* {
+		import gateway_api
+	}
+	handle /healthz {
+		header Cache-Control "no-store, no-transform"
+		reverse_proxy {$GATEHUB_GATEWAY_UPSTREAM:127.0.0.1:8420}
+	}
+	handle {
+		root * /opt/gatehub/web/.output/public
+		try_files {path} {path}/index.html {path}.html
+		file_server
+	}
+}
+
+# <<< OPTIONAL-子域块

@@ -1,0 +1,66 @@
+[Unit]
+# GateHub 数据面 + 控制面网关（full 形态：听 127.0.0.1:8420；lite 形态：单进程内嵌
+# worker + 预渲染站点 + 控制台 SPA + 内置 ACME，监听 @GATEHUB_LISTEN@）
+# 模板占位符由 deploy/install.sh 渲染：@GATEHUB_*@
+Description=GateHub API Gateway (data plane + control plane)
+Documentation=https://example.com/docs/quickstart
+After=network-online.target mysql.service mariadb.service mysqld.service redis-server.service redis.service
+Wants=network-online.target
+# 数据目录所在挂载点未就绪时不要拉起服务（避免白跑一轮迁移/健康检查）
+RequiresMountsFor=@GATEHUB_DATA@
+# 依赖失败也启动：DB/Redis 短时不可用时由 Restart=always 反复重试并通过 /readyz 暴露状态
+After=time-sync.target
+
+[Service]
+# Type=exec：主进程 exec 完成即视为启动成功（首请求前的初始化失败会随之退出并由 Restart 拉起）
+Type=exec
+User=@GATEHUB_USER@
+Group=@GATEHUB_USER@
+WorkingDirectory=@GATEHUB_DATA@
+# 配置分层：内置默认 < config.yaml < 环境变量(GATEHUB_*) < 命令行
+ExecStart=@GATEHUB_BIN@/gatehub serve@GATEHUB_MODE_ARGS@ --config @GATEHUB_ETC@/config.yaml
+# SIGHUP：热重载价格表/渠道配置（不中断在途 SSE 流）
+ExecReload=/bin/kill -HUP $MAINPID
+KillSignal=SIGTERM
+Restart=always
+RestartSec=2
+# 优雅退出：停止接入 → 等在途请求（SSE 最长 600s 由 LB 摘流配合）→ flush 队列
+TimeoutStopSec=30
+# 高并发 SSE：每连接约 40–90KB，2C4G 建议 max_inflight ≤ 1200（见 plan 16.6 容量公式）
+LimitNOFILE=65535
+# Go 内存软限：达到后 GC 更积极，避免 OOM-kill（MemoryMax 是硬限）
+Environment=GOMEMLIMIT=@GATEHUB_GOMEMLIMIT@
+Environment=GODEBUG=http2server=0
+# ---- 沙箱加固（plan 16.3 / 14.5）----
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0027
+# StateDirectory 自动创建 /var/lib/gatehub 并设属主（ProtectSystem=strict 下唯一可写位置之一）
+StateDirectory=@GATEHUB_DATA@
+StateDirectoryMode=0750
+LogsDirectory=@GATEHUB_LOG@
+LogsDirectoryMode=0750
+ReadWritePaths=@GATEHUB_DATA@ @GATEHUB_LOG@
+# 内存硬限：4C8G 机器给 8G 上限（含 GOMEMLIMIT 缓冲）；lite 形态降到 2G
+MemoryMax=@GATEHUB_MEMORY_MAX@
+# lite 形态需要绑定 443（内置 ACME），用 ambient capability 而非 root 运行
+# [LITE_ONLY]# AmbientCapabilities=CAP_NET_BIND_SERVICE
+# [LITE_ONLY]# CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

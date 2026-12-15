@@ -1,0 +1,216 @@
+﻿# ---------------------------------------------------------------------------
+# GateHub Docker Compose 部署（plan 16.5 备选路径）
+#
+#   cd deploy && docker compose up -d
+#
+# 六个服务：
+#   caddy   :443/:80 终止 TLS，按 plan 16.7 反代与缓存
+#   gateway :8420 数据面 + 控制面（镜像内 default ENTRYPOINT）
+#   worker  :无监听端口，消费 Redis Streams（同一镜像换 command）
+#   web     :8421 Nuxt Nitro（node-server），需先 `cd web && pnpm build`
+#   mysql   :3306 主数据 + 计量明细（utf8mb4 / UTC）
+#   redis   :6379 限流/预扣/队列/锁
+#
+# 首次使用三步：
+#   1) cp ../config.example.yaml ./etc/config.yaml 并改 site.domain / db.dsn
+#      （或直接用 install.sh 生成 /etc/gatehub 后把内容拷到 ./etc）
+#   2) openssl rand -hex 32 > ./etc/master.key && openssl rand -hex 32 > ./etc/pepper.key
+#      openssl rand -base64 32 > ./etc/origin.token && chmod 600 ./etc/*
+#   3) cp ./caddy/Caddyfile ./caddy/Caddyfile.local 并把 example.com 改成你的域名
+#      （本 compose 默认挂载 ./caddy/Caddyfile；没有独立域名时用 --no-tls 改 :80）
+#
+# 说明：web 镜像用官方 Node 承载已构建的产物（前端构建交给 CI），
+#       这样镜像里不装 pnpm、不跑 node_modules，符合 distroless 的非 root 最小面。
+# ---------------------------------------------------------------------------
+
+name: gatehub
+
+x-gatehub-image: &gatehub-image
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+    args:
+      VERSION: ${GATEHUB_VERSION:-0.1.0}
+  image: ghcr.io/gatehub/gatehub:${GATEHUB_VERSION:-local}
+  restart: unless-stopped
+  environment: &gatehub-env
+    # 配置分层：内置默认 < config.yaml < 环境变量(GATEHUB_ 前缀，_ 转 .) < 命令行
+    GATEHUB_CONFIG: /etc/gatehub/config.yaml
+    GATEHUB_SITE_DOMAIN: ${DOMAIN:-example.com}
+    GATEHUB_SITE_ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+    GATEHUB_SERVER_ADDR: 0.0.0.0:8420
+    # 容器内一律用服务名（不是 127.0.0.1）
+    GATEHUB_DB_DSN: gatehub:${MYSQL_PASSWORD:-gatehub_dev_password}@tcp(mysql:3306)/gatehub?parseTime=true&loc=UTC&interpolateParams=true
+    GATEHUB_REDIS_ADDR: redis:6379
+    GATEHUB_RUNTIME_MODE: single
+    GATEHUB_RUNTIME_WORKER_EMBEDDED: "${GATEHUB_LITE:-true}"
+    GATEHUB_OBSERVABILITY_LOG_FORMAT: json
+    GOMEMLIMIT: 1536MiB
+    TZ: Asia/Shanghai
+  volumes:
+    - ./etc:/etc/gatehub:ro
+    - gatehub-data:/var/lib/gatehub
+    - gatehub-log:/var/log/gatehub
+  networks:
+    - gatehub
+
+services:
+  # ----------------------------- 数据层 -----------------------------
+  mysql:
+    image: mysql:8
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci   # 与 MariaDB 交集特性（plan 3.4 存储兼容）
+      - --default-time-zone=+00:00              # 全链路 UTC，金额/计量时间戳不做本地化
+      - --max-connections=400
+      - --innodb-flush-log-at-trx-commit=1
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev_password}
+      MYSQL_DATABASE: gatehub
+      MYSQL_USER: gatehub
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-gatehub_dev_password}
+    volumes:
+      - gatehub-mysql:/var/lib/mysql
+    healthcheck:
+      # $$ 是 compose 的转义，容器内取 $MYSQL_ROOT_PASSWORD
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - gatehub
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - gatehub-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    networks:
+      - gatehub
+
+  # ----------------------------- 应用层 -----------------------------
+  gateway:
+    <<: *gatehub-image
+    command: ["/usr/local/bin/gatehub", "serve", "--config", "/etc/gatehub/config.yaml"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # 镜像内自带静态探针（distroless 无 curl/sh）：/readyz 覆盖 DB/Redis/迁移版本
+      test: ["CMD", "/usr/local/bin/gh-health", "-url", "http://127.0.0.1:8420/readyz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 30s     # 与 TimeoutStopSec=30 对齐：等在途 SSE 排空
+    networks:
+      - gatehub
+
+  worker:
+    <<: *gatehub-image
+    command: ["/usr/local/bin/gatehub-worker", "serve", "--config", "/etc/gatehub/config.yaml"]
+    environment:
+      <<: *gatehub-env
+      GATEHUB_RUNTIME_WORKER_EMBEDDED: "false"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy   # 先让 gateway 完成迁移，worker 再消费
+    healthcheck:
+      # 无监听端口：用「PID 1 活性 + 迁移已完成」的弱探针（队列 lag 走 /metrics 告警）
+      test: ["CMD", "/usr/local/bin/gh-health", "-proc", "gatehub-worker"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 30s     # 先停 worker：排空 batch 并 XACK（plan 16.6）
+    networks:
+      - gatehub
+
+  web:
+    # 前端构建产物体积大且需 pnpm：用官方 Node 承载 .output（packages 已在构建期固定）
+    image: node:22-alpine
+    restart: unless-stopped
+    working_dir: /app
+    command: ["node", "/app/.output/server/index.mjs"]
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8421"
+      NITRO_PORT: "8421"
+      NITRO_HOST: 0.0.0.0
+      TZ: Asia/Shanghai
+    volumes:
+      # 先在本机执行：cd web && pnpm install --frozen-lockfile && pnpm build
+      - ../web/.output:/app/.output:ro
+    depends_on:
+      gateway:
+        condition: service_healthy   # /api 同域反代，网关先就绪
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8421/ || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    networks:
+      - gatehub
+
+  # ----------------------------- 边缘层 -----------------------------
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"        # HTTP/3
+    environment:
+      # Caddyfile 里用 {$GATEHUB_GATEWAY_UPSTREAM:...} 占位，容器内指向服务名
+      GATEHUB_GATEWAY_UPSTREAM: gateway:8420
+      GATEHUB_WEB_UPSTREAM: web:8421
+      TZ: Asia/Shanghai
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../web/.output/public:/opt/gatehub/web/.output/public:ro
+      - ./etc:/etc/gatehub:ro          # 供 X-Origin-Token 读取 origin.token
+      - gatehub-caddy-data:/data
+      - gatehub-caddy-config:/config
+    depends_on:
+      gateway:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      # Caddy 管理 API 只监听容器内 127.0.0.1:2019
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 20s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+    networks:
+      - gatehub
+
+networks:
+  gatehub:
+    driver: bridge
+
+volumes:
+  gatehub-mysql:
+  gatehub-redis:
+  gatehub-data:
+  gatehub-log:
+  gatehub-caddy-data:
+  gatehub-caddy-config:

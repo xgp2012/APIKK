@@ -1,0 +1,43 @@
+# 构建产物
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+/spill/
+/tmp/
+
+# 本地配置与密钥（绝不入库）
+/config.yaml
+/config.local.yaml
+*.key
+*.token
+/etc-secrets/
+
+# 前端
+web/node_modules/
+web/.nuxt/
+web/.output/
+web/.data/
+web/.nitro/
+web/.cache/
+web/dist/
+pnpm-store/
+
+# 数据与备份
+*.sqlite
+/backups/
+/coverage/
+
+# 编辑器与系统
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+*.log
+
+# 环境变量
+.env
+.env.*
+!.env.example

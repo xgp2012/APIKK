@@ -1,0 +1,444 @@
+/* ================================================================== *
+ * GateHub 设计系统入口（plan 11.2 逐条落地）
+ * Tailwind CSS v4：CSS 变量为唯一真源，@theme 负责把 token 映射成工具类
+ * ================================================================== */
+
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------ *
+ * 1. Design Tokens —— 浅色 + .dark，键名与 plan 11.2 完全一致
+ * ------------------------------------------------------------------ */
+:root {
+  /* 中性骨架（浅色） */
+  --bg: #fbfbfc;
+  --surface: #ffffff;
+  --surface-2: #f4f5f7;
+  --border: #e6e8ec;
+  --border-strong: #d3d7de;
+  --text: #101114;
+  --text-2: #5b6270;
+  --text-3: #8b92a0;
+  /* 主色（交互） */
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-soft: #eef0ff;
+  /* 多色调语义板：模块识别色 */
+  --tone-cyan: #0ea5b7;
+  --tone-cyan-soft: #e6f7fa;
+  --tone-violet: #7c5cfc;
+  --tone-violet-soft: #f0ecff;
+  --tone-amber: #d97706;
+  --tone-amber-soft: #fdf4e3;
+  --tone-emerald: #0f9d63;
+  --tone-emerald-soft: #e7f7ef;
+  --tone-rose: #e11d48;
+  --tone-rose-soft: #fdeaee;
+  /* 状态 */
+  --ok: #0f9d63;
+  --warn: #d97706;
+  --danger: #e11d48;
+  --info: #4f46e5;
+  /* 尺度 */
+  --radius: 10px;
+  --radius-sm: 6px;
+  --radius-lg: 16px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --font-ui: 'InterVariable', 'Inter', 'Noto Sans SC', system-ui, -apple-system, 'Segoe UI',
+    'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --shadow-overlay: 0 8px 24px -8px rgb(16 17 20 / 0.16);
+}
+
+.dark {
+  --bg: #0b0c0f;
+  --surface: #111318;
+  --surface-2: #171a20;
+  --border: #23262e;
+  --border-strong: #313640;
+  --text: #f2f3f5;
+  --text-2: #a3a9b6;
+  --text-3: #6d7481;
+  --primary: #6d67f0;
+  --primary-hover: #8681f5;
+  --primary-soft: #1b1c33;
+  --tone-cyan-soft: #0c2a2f;
+  --tone-violet-soft: #1d1a33;
+  --tone-amber-soft: #2b2110;
+  --tone-emerald-soft: #0d2419;
+  --tone-rose-soft: #2c1119;
+  --shadow-overlay: 0 8px 24px -8px rgb(0 0 0 / 0.6);
+}
+
+/* ------------------------------------------------------------------ *
+ * 2. @theme —— token → 工具类
+ *    bg-bg / bg-surface / bg-surface-2 / text-text-2 / border-border
+ *    bg-primary / text-primary / ring-primary / bg-tone-cyan-soft ...
+ * ------------------------------------------------------------------ */
+@theme {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+
+  --color-tone-cyan: var(--tone-cyan);
+  --color-tone-cyan-soft: var(--tone-cyan-soft);
+  --color-tone-violet: var(--tone-violet);
+  --color-tone-violet-soft: var(--tone-violet-soft);
+  --color-tone-amber: var(--tone-amber);
+  --color-tone-amber-soft: var(--tone-amber-soft);
+  --color-tone-emerald: var(--tone-emerald);
+  --color-tone-emerald-soft: var(--tone-emerald-soft);
+  --color-tone-rose: var(--tone-rose);
+  --color-tone-rose-soft: var(--tone-rose-soft);
+
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+
+  --radius-sm: var(--radius-sm);
+  --radius-base: var(--radius);
+  --radius-lg: var(--radius-lg);
+
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-mono);
+
+  /* 字号阶梯：12 / 13 / 14 / 16 / 20 / 24 / 32 / 44 */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 24px;
+  --text-2xl: 32px;
+  --text-3xl: 44px;
+}
+
+/* ------------------------------------------------------------------ *
+ * 3. 自托管字体：font-display: swap（避免首屏文字不可见）
+ *    字体文件放在 web/public/fonts/，此处先尝试 local()，缺失时静默回退系统字体
+ * ------------------------------------------------------------------ */
+@font-face {
+  font-family: 'InterVariable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: local('Inter Variable'), local('InterVariable'),
+    url('/fonts/inter-var.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Noto Sans SC';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: local('Noto Sans SC'), url('/fonts/noto-sans-sc.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: local('JetBrains Mono'), url('/fonts/jetbrains-mono.woff2') format('woff2');
+}
+
+/* ------------------------------------------------------------------ *
+ * 4. 基础层
+ * ------------------------------------------------------------------ */
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    background-color: var(--bg);
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* 数字一律等宽，金额右对齐由组件保证 */
+  body,
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    color: var(--text);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  ::selection {
+    background: var(--primary-soft);
+    color: var(--text);
+  }
+
+  /* 不建议自定义滚动条装饰（plan 11.2），仅在浮层内部允许细滚动条 */
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  code,
+  kbd,
+  pre,
+  samp {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 5. 动效（120–200ms 微动效）
+ * ------------------------------------------------------------------ */
+@keyframes gh-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes gh-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes gh-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gh-slide-in-right {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes gh-shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+@layer utilities {
+  .anim-fade-in {
+    animation: gh-fade-in 160ms ease-out both;
+  }
+
+  .anim-pop-in {
+    animation: gh-pop-in 160ms ease-out both;
+  }
+
+  .anim-toast-in {
+    animation: gh-toast-in 180ms ease-out both;
+  }
+
+  .anim-slide-in-right {
+    animation: gh-slide-in-right 180ms ease-out both;
+  }
+
+  /* 营销页 hero 唯一允许的装饰：极淡径向光晕（plan 11.2 例外条款） */
+  .hero-glow {
+    position: relative;
+  }
+
+  .hero-glow::before {
+    content: '';
+    position: absolute;
+    inset: -40% 10% auto;
+    height: 420px;
+    pointer-events: none;
+    background: radial-gradient(
+      60% 60% at 50% 0%,
+      color-mix(in oklab, var(--primary) 12%, transparent) 0%,
+      transparent 100%
+    );
+    z-index: -1;
+  }
+
+  /* 骨架屏微光 */
+  .skeleton-shimmer {
+    background-image: linear-gradient(
+      90deg,
+      var(--surface-2) 25%,
+      color-mix(in oklab, var(--border) 60%, var(--surface-2)) 37%,
+      var(--surface-2) 63%
+    );
+    background-size: 200% 100%;
+    animation: gh-shimmer 1.4s ease-in-out infinite;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 6. 文档正文（@nuxt/content 渲染结果，扁平排版）
+ * ------------------------------------------------------------------ */
+.prose-gh {
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+.prose-gh > * + * {
+  margin-top: 16px;
+}
+
+.prose-gh h2 {
+  margin-top: 40px;
+  font-size: 20px;
+  color: var(--text);
+}
+
+.prose-gh h3 {
+  margin-top: 28px;
+  font-size: 16px;
+  color: var(--text);
+}
+
+.prose-gh p,
+.prose-gh li {
+  color: var(--text-2);
+}
+
+.prose-gh strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.prose-gh a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.prose-gh ul,
+.prose-gh ol {
+  padding-left: 22px;
+  list-style-position: outside;
+}
+
+.prose-gh ul {
+  list-style-type: disc;
+}
+
+.prose-gh ol {
+  list-style-type: decimal;
+}
+
+.prose-gh li + li {
+  margin-top: 6px;
+}
+
+.prose-gh code {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: 1px 5px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.prose-gh pre {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 16px;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.prose-gh pre code {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.prose-gh blockquote {
+  border-left: 3px solid var(--border-strong);
+  padding: 2px 0 2px 14px;
+  color: var(--text-3);
+}
+
+.prose-gh table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.prose-gh th,
+.prose-gh td {
+  border: 1px solid var(--border);
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.prose-gh th {
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.prose-gh hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+}

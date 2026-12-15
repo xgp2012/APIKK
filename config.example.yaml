@@ -1,0 +1,151 @@
+# GateHub 生产配置样例（/etc/gatehub/config.yaml，权限 0600，属主 gatehub）
+# 分层优先级：内置默认值 < 本文件 < 环境变量（GATEHUB_ 前缀，_ 转 .）< 命令行
+# 只需 site.domain 与 site.admin_email 即可启动；其余按需覆盖。
+site:
+  domain: example.com                       # 真实域名（备案后填写）
+  admin_email: admin@example.com
+  www: https://www.example.com              # 营销页（CDN 缓存）
+  api: https://api.example.com              # /v1/* 直连不缓存
+  console: https://console.example.com      # 控制台（同域反代 /api）
+  admin: https://admin.example.com          # 后台（独立域名 + IP 白名单）
+  origin: https://origin-a1b2.example.com   # 回源专用，不进公开链接
+  api_direct: https://api-direct.example.com
+
+server:
+  addr: 127.0.0.1:8420
+  read_header_timeout: 10s
+  idle_timeout: 90s
+  max_inflight: 8000
+  trusted_proxies: ["127.0.0.1/32", "10.0.0.0/8", "172.16.0.0/12"]
+  trust_cdn_segments: true
+  origin_token_file: /etc/gatehub/origin.token
+  cors_allow_origins: ["https://www.example.com", "https://console.example.com"]
+
+store:
+  driver: mysql
+
+db:
+  dsn: "gatehub:CHANGE_ME@unix(/run/mysqld/mysqld.sock)/gatehub?parseTime=true&loc=UTC&interpolateParams=true"
+  max_open: 64
+  max_idle: 32
+  conn_max_lifetime: 30m
+  reader_dsn: ""
+
+redis:
+  driver: redis
+  addr: 127.0.0.1:6379
+  db: 0
+  pool_size: 128
+
+auth:
+  jwt_secret_file: /etc/gatehub/master.key
+  key_pepper_file: /etc/gatehub/pepper.key
+  access_ttl: 15m
+  refresh_ttl: 168h
+  token_max_age_days: 90
+  require_2fa_admin: true
+  step_up_ttl: 5m
+
+crypto:
+  master_key_file: /etc/gatehub/master.key
+
+billing:
+  currency: CNY
+  micro_per_yuan: 1000000
+  default_ratio: 1.0
+  safety_margin: 0.03
+  charge_on_client_error: false
+  charge_on_upstream_error: false
+
+pricing:
+  cache_ttl: 60s
+  hot_reload: true
+  default_max_tokens: 4096
+
+routing:
+  retry_max: 2
+  retry_budget: 3s
+  circuit_error_rate: 0.5
+  circuit_min_samples: 20
+  circuit_open_sec: 60s
+  circuit_max_open_sec: 600s
+  affinity_ttl: 30m
+  health_probe_interval: 60s
+
+ratelimit:
+  local_bucket: true
+  redis_bucket: true
+  global: true
+  local_fallback_on_redis_down: true
+  local_fallback_factor: 2.0
+  default_token_qps: 20
+  default_user_qps: 50
+
+payment:
+  epay:
+    enabled: true
+    gateway: "https://pay.example.com"
+    pid: "1000"
+    key_file: /etc/gatehub/epay.key
+    sign_type: MD5
+    platform_public_key_file: ""
+    methods: ["alipay", "wxpay", "qqpay"]
+    notify_url: "https://api.example.com/api/v1/pay/epay/notify"
+    return_url: "https://console.example.com/console/recharge"
+    order_ttl: 15m
+
+affiliate:
+  level1_ratio_bps: 800
+  level2_ratio_bps: 200
+  settle_cooling_days: 7
+  min_withdraw_micro: 10000000
+
+usage:
+  stream_maxlen: 1000000
+  batch_size: 500
+  flush_interval: 200ms
+  sample_when_lag_over: 50000
+  hold_ttl: 5m
+  shards: 8
+
+seo:
+  site_url: "https://www.example.com"
+  default_title: "GateHub - 统一 AI API 网关"
+  revalidate_token: ""
+
+runtime:
+  mode: cluster
+  instance_id: auto
+  worker_embedded: false
+  config_version: "2026-12-15.1"
+  config_hash_check: true
+  region: cn-east
+  ntp_check: true
+
+cache:
+  local_ttl: 30s
+  invalidate_via_pubsub: true
+  cdn:
+    enabled: true
+    provider: aliyun
+    secondary_provider: cloudflare
+    purge_api_token_file: /etc/gatehub/cdn.token
+    purge_on_pricing_change: true
+    purge_paths: ["/", "/pricing", "/models/*", "/sitemap-models.xml"]
+    sse_direct_fallback: true
+    edge_rate_limit_hint: true
+
+queue:
+  mode: redis_streams
+  consumer_group: gatehub
+  consumers_per_instance: 2
+  shard_by: user_id_mod_8
+  spill_dir: /var/lib/gatehub/spill
+  spill_max_mb: 2048
+
+observability:
+  metrics_addr: 127.0.0.1:8420
+  otel_endpoint: ""
+  log_level: info
+  log_format: json
+  log_prompt: false
