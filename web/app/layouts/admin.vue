@@ -11,14 +11,75 @@ const route = useRoute()
 const auth = useAuth()
 const drawerOpen = ref(false)
 
-const nav = [
-  { label: '仪表盘', to: '/admin' },
-  { label: '渠道管理', to: '/admin/channels' },
-  { label: '模型定价', to: '/admin/pricing' },
-  { label: '订单', to: '/admin/orders' },
-  { label: '用户', to: '/admin/users' },
-  { label: '系统设置', to: '/admin/settings' },
-] as const
+interface AdminNavItem {
+  label: string
+  to: string
+  /** 内联 SVG 的 path d 列表（不引图标库） */
+  icon: string[]
+}
+
+const nav: AdminNavItem[] = [
+  {
+    label: '仪表盘',
+    to: '/admin',
+    icon: ['M3 3h7v9H3z', 'M14 3h7v5h-7z', 'M14 12h7v9h-7z', 'M3 16h7v5H3z'],
+  },
+  {
+    label: '渠道管理',
+    to: '/admin/channels',
+    icon: ['M4 5h16v5H4z', 'M4 14h16v5H4z', 'M7 7.5h.01', 'M7 16.5h.01'],
+  },
+  {
+    label: '模型定价',
+    to: '/admin/pricing',
+    icon: ['M12 2v20', 'M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H7'],
+  },
+  {
+    label: '订单',
+    to: '/admin/orders',
+    icon: ['M6 3h12l1 4H5z', 'M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7', 'M9 12h6'],
+  },
+  {
+    label: '用户',
+    to: '/admin/users',
+    icon: ['M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z', 'M4 21v-1a6 6 0 0 1 12 0v1'],
+  },
+  {
+    label: '提现',
+    to: '/admin/withdrawals',
+    icon: ['M3 7h18v12H3z', 'M3 7l3-3h12l3 3', 'M16 13h2'],
+  },
+  {
+    label: '发票',
+    to: '/admin/invoices',
+    icon: ['M6 3h9l3 3v15H6z', 'M15 3v3h3', 'M9 12h6', 'M9 16h4'],
+  },
+  {
+    label: '卡密',
+    to: '/admin/redemptions',
+    icon: ['M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2 2 2 0 0 0 0 4 2 2 0 0 1-2 2H6a2 2 0 0 1-2-2 2 2 0 0 0 0-4z', 'M14 8v8'],
+  },
+  {
+    label: '审计日志',
+    to: '/admin/audit-logs',
+    icon: ['M8 4h8v3H8z', 'M6 6H4v15h16V6h-2', 'M9 12h6', 'M9 16h4'],
+  },
+  {
+    label: '系统设置',
+    to: '/admin/settings',
+    icon: [
+      'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+      'M12 2v3',
+      'M12 19v3',
+      'M4.2 4.2l2.1 2.1',
+      'M17.7 17.7l2.1 2.1',
+      'M2 12h3',
+      'M19 12h3',
+      'M4.2 19.8l2.1-2.1',
+      'M17.7 6.3l2.1-2.1',
+    ],
+  },
+]
 
 const isActive = (to: string) =>
   to === '/admin' ? route.path === '/admin' || route.path === '/admin/' : route.path.startsWith(to)
@@ -77,11 +138,17 @@ onMounted(async () => {
           "
           :aria-current="isActive(item.to) ? 'page' : undefined"
         >
-          <span
-            class="mr-2 size-1.5 rounded-full"
-            :class="isActive(item.to) ? 'bg-[#6d67f0]' : 'bg-[#2f3541]'"
-            aria-hidden="true"
-          />
+          <svg viewBox="0 0 24 24" fill="none" class="mr-2 size-4 shrink-0" aria-hidden="true">
+            <path
+              v-for="(d, index) in item.icon"
+              :key="index"
+              :d="d"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
           {{ item.label }}
         </NuxtLink>
       </nav>

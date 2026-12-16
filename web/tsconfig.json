@@ -5,5 +5,8 @@
     "noUncheckedIndexedAccess": false,
     "types": ["nuxt"]
   },
-  "exclude": ["dist", "node_modules", ".output", ".nuxt"]
+  // 注意：不要把 ".nuxt" 放进 exclude —— 根 tsconfig 继承 .nuxt/tsconfig.json，
+  // 其中 include 依赖 .nuxt 生成的分量（auto-imports / #imports 类型）。
+  // 一旦排除，vue-tsc 会把 ref/useApi/definePageMeta 等全部报成 Cannot find name（实测 600+ 误报）。
+  "exclude": ["dist", "node_modules", ".output"]
 }

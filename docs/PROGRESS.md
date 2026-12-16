@@ -12,7 +12,7 @@
 | M1 数据面 | ✅ | 六类适配器 + 转发 + 预扣结算 + 双层限流 + SWRR 路由 + 熔断；`tests/e2e-chat.ps1` 全绿 |
 | M2 商业化 | ✅ | 易支付双签名、卡密、首充/阶梯赠送、两级分销、提现、发票；`tests/e2e-commerce.ps1` 全绿 |
 | M2.5 安全加固 | ✅ | TOTP（RFC6238）+ 可选强制 2FA、jti 黑名单即时吊销、step-up 六类敏感操作 |
-| M3 前端 | ✅ | Nuxt 4：107 路由预渲染 0 错误、2m00s；控制台/后台已接真实 API |
+| M3 前端 | ✅ | Nuxt 4：111 路由预渲染 0 错误；控制台/后台（含提现/发票/卡密/审计四页）已接真实 API |
 | M4 部署资产 | ✅（未真机执行） | install.sh（13 步幂等 + 前端产物获取）、systemd、Caddy/nginx、Docker、CI、runbook |
 | M5 稳定性/对账 | ✅ | worker：超时关单（1min）、每小时对账（1h）、usage_logs 分区维护（24h），cache 租约单实例 |
 | M6 多机线性度 | ⬜ | 需真实 MySQL/Redis 与压测环境 |
@@ -30,7 +30,7 @@ tests/e2e-chat.ps1                    ✅ 数据面
 tests/e2e-commerce.ps1                ✅ 商业化 + TOTP + 吊销
 bash -n deploy/{install,uninstall}.sh ✅   scripts/e2e-install.sh ✅
 YAML（config×2 / compose / ci / openapi） ✅ 全部可解析
-pnpm build (web/)                     ✅ 107 routes / 0 error / 2m00s
+pnpm build (web/)                     ✅ 111 routes / 0 error
 ```
 
 端到端实测数据：
@@ -63,7 +63,7 @@ pnpm build (web/)                     ✅ 107 routes / 0 error / 2m00s
 | CLI | `cmd/cli` | — |
 | 假上游 | `cmd/mockupstream` | — |
 | Worker | `cmd/worker` | — |
-| 前端 | `web/`（22 页面 + 26 组件） | 构建通过 |
+| 前端 | `web/`（26 页面 + 26 组件） | 构建通过（vue-tsc 24 既有类型告警，0 在新增页面） |
 
 ## 4. 本轮新增能力（相对上一里程碑）
 
@@ -74,7 +74,9 @@ pnpm build (web/)                     ✅ 107 routes / 0 error / 2m00s
 5. **网关同源托管前端**（`server.static_dir`）：SPA 回退、`/_nuxt/**` immutable、`/v1` 与 `/api` 优先、路径穿越/隐藏文件防线。
 6. **内置 ACME**（`internal/app/tls.go`）：autocert、证书缓存 0700、:80 挑战与 301、端口占用降级 TLS-ALPN、失败即退出。
 7. **install.sh 前端产物**：`--web-src` / 离线包 / Release 下载（SHA256 校验）+ lite 写入 `auto_tls`/`static_dir`；unit 模板的 `[LITE_ONLY]` 能力行已就绪。
-8. **前端联调**：`useApi`（Bearer、401 单飞刷新重放、`X-Request-Id`、`ApiError`）、`useStepUp`+`UiStepUp`、12 个 console/admin 页面接真实契约；SEO 页面彻底静态化。
+8. **前端联调**：`useApi`（Bearer、401 单飞刷新重放、`X-Request-Id`、`ApiError`）、`useStepUp`+`UiStepUp`、16 个 console/admin 页面接真实契约；SEO 页面彻底静态化。
+9. **运营接口补齐**（本轮）：`GET /admin/audit-logs`（按 action/actor_id 过滤，可选能力缺失时标注 filtered=false）、`GET /usage/export` 与 `GET /admin/usage/export`（CSV 流式、10 万行上限、UTF-8 BOM、公式注入中和）；`Redemption/Withdrawal/Invoice/AuditLog.id` 与 `Withdrawal/Invoice/Order.user_id`、`Commission.from_user_id` 改为对外可见，使审批/开票/禁卡密在 UI 上可操作。
+10. **后台运营页**：提现审核、发票开具、卡密批次（明文一次性导出 .txt）、审计日志四页 + 侧边栏入口。
 9. **MySQL 与内存语义对齐**：`AddUsed` 负数夹 0、订单 `paid_at`/状态机、卡密/佣金/提现/发票终态不可回退。
 10. **验收脚本**：新增 `tests/e2e-commerce.ps1`、`tests/mysql-integration.ps1`（`-Docker` 或 `-Dsn`）、`dev.ps1 smoke`。
 
@@ -93,16 +95,16 @@ pnpm build (web/)                     ✅ 107 routes / 0 error / 2m00s
 | 真实 MySQL/Redis 集成 | P0 | 本机无实例；`tests/mysql-integration.ps1 -Docker` 与 `GATEHUB_TEST_DSN` 已就绪，需在有 Docker 的机器跑一次 |
 | install.sh 真机验证 | P0 | 本机无 systemd/root，仅静态校验（`bash -n` + `--help`）；需在 Linux 上跑一次 `--lite --no-deps --dry-run` 与真实安装 |
 | 通知中心持久化 | P1 | `store.NotificationRepo` 未在契约中，当前仅返回站点公告 |
-| 用量导出 CSV | P1 | 前端已留入口，后端无 `/usage/export` |
-| `json:"-"` 字段 | P1 | `Channel.ID`/`Order.UserID`/`Commission.FromUserID` 未序列化，前端只能用名称/UUID 定位；若需数字 ID 需改 model（冻结，需评审） |
-| 管理员页面补全 | P1 | 提现审批、开票、卡密批次、审计日志页未做（接口已存在） |
+| 用量导出 CSV | ✅ 已完成 | `GET /usage/export`、`GET /admin/usage/export`；前端按钮已接真实下载 |
+| `Channel.ID` 未序列化 | P1 | 渠道仍用名称定位（`Channel.ID` 为 `json:"-"`）；如需数字 ID 需改 model，待评审 |
+| 管理员页面补全 | ✅ 已完成 | 提现审批 / 开票 / 卡密批次 / 审计日志四页已上线 |
 | 定价行内删除 | P2 | 列表无 id，需 model 暴露或提供按 (model,group) 删除 |
 | `/v1/responses`、`/v1/audio/*` 二进制 | P2 | 暂按 chat JSON 透传 |
 | Redis Streams 计量 | P2 | 现为进程内 sink，API 不变可替换 |
 | 弱口令字典外置 | P2 | 内置 30 条，生产需 10 万条 |
 | 多设备会话管理 | P2 | 后端无接口 |
 | 压测报告 | P2 | k6 脚本就绪 |
-| 前端类型存量错误 | P2 | `vue-tsc` 全库 20 个既有错误（echarts renderer、JSON-LD `useHead`），不影响构建 |
+| 前端类型存量告警 | P2 | `vue-tsc` 全库 24 个既有错误（echarts `CanvasRenderer`、JSON-LD `useHead`、`nuxt.config` 的 `process`/i18n 选项），新增页面 0 错误，不影响构建 |
 
 ## 7. 运维要点（新增）
 

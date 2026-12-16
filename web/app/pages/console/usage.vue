@@ -16,6 +16,7 @@ definePageMeta({ layout: 'console' })
 const api = useApi()
 const auth = useAuth()
 const toast = useToast()
+const config = useRuntimeConfig()
 
 const logs = ref<UsageLog[]>([])
 const total = ref(0)
@@ -95,12 +96,79 @@ async function loadSummary() {
   }
 }
 
+/** 导出中状态（按钮 loading） */
+const exporting = ref(false)
+
+/** 从 Content-Disposition 解析文件名；解析不到返回空串 */
+function filenameFromDisposition(disposition: string | null): string {
+  if (!disposition) return ''
+  // 优先 filename*=UTF-8''xxx，其次 filename="xxx"
+  const star = /filename\*=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].trim())
+    } catch {
+      return star[1].trim()
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(disposition)
+  return plain?.[1]?.trim() ?? ''
+}
+
+/** 按 HTTP 状态码给出中文 Toast 提示 */
+function exportStatusMessage(status: number): string {
+  if (status === 400) return '导出参数无效，请调整时间范围或模型后重试'
+  if (status === 401) return '登录已失效，请重新登录后再导出'
+  if (status === 403) return '没有导出权限'
+  if (status === 404) return '导出接口不可用'
+  if (status === 429) return '导出过于频繁，请稍后再试'
+  if (status >= 500) return '服务端导出失败，请稍后重试'
+  return `导出失败（HTTP ${status}）`
+}
+
 /**
- * 导出 CSV：后端控制面当前没有导出接口（/usage/logs 的 POST 也未注册），
- * 这里只保留入口骨架并明确提示，不伪造下载文件。
+ * 导出 CSV：GET /usage/export?from=&to=&model= 返回 text/csv 附件流。
+ * 用原生 fetch 带 Bearer 访问（不走 useApi 的 JSON 解析），res.blob() → createObjectURL 触发下载。
  */
-function exportCsv() {
-  toast.info('导出接口尚未提供', '后端暂无 /usage/export，可在积分/账单导出能力上线后接入')
+async function exportCsv() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const params = new URLSearchParams()
+    const from = rangeFrom(range.value)
+    if (from) params.set('from', from)
+    const model = modelFilter.value === 'all' ? '' : modelFilter.value
+    if (model) params.set('model', model)
+
+    const token = await auth.ensureAccessToken()
+    const base = String(config.public.apiBase || '/api/v1').replace(/\/+$/, '')
+    const res = await fetch(`${base}/usage/export?${params.toString()}`, {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+
+    if (!res.ok) {
+      toast.error('导出失败', exportStatusMessage(res.status))
+      return
+    }
+
+    const blob = await res.blob()
+    const stamp = new Date().toISOString().slice(0, 10)
+    const filename = filenameFromDisposition(res.headers.get('content-disposition')) || `gatehub-usage-${stamp}.csv`
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    toast.success('已开始下载', filename)
+  } catch (error) {
+    toast.error('导出失败', error instanceof Error ? error.message : '网络异常，请稍后重试')
+  } finally {
+    exporting.value = false
+  }
 }
 
 const statusCell = (row: Record<string, unknown>) => {
@@ -133,7 +201,7 @@ onMounted(async () => {
         <p class="mt-1 text-xs text-text-2">每条记录对应一次请求；金额为结算后的实际扣费（微元记账）。</p>
       </div>
       <div class="flex gap-2">
-        <UiButton size="sm" variant="outline" @click="exportCsv">导出 CSV</UiButton>
+        <UiButton size="sm" variant="outline" :loading="exporting" @click="exportCsv">导出 CSV</UiButton>
         <UiButton size="sm" variant="ghost" :loading="loading" @click="load(); loadSummary()">刷新</UiButton>
       </div>
     </header>

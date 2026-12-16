@@ -175,6 +175,38 @@ print('%06d' % ((struct.unpack('>I', h[o:o+4])[0] & 0x7fffffff) % 1000000))
     Step "root TOTP 状态（未绑定）"
     $totp = Invoke-Json "$BaseUrl/api/v1/user/totp" "Get" $null $rootH
     Assert-True ($totp.ok -and $totp.data.enabled -eq $false) "root 尚未绑定 TOTP（enabled=false）"
+    # ---- 管理端运营接口（审计 / 导出 / id 可用性）----
+    Write-Host "`n== 管理端运营接口（审计 / 导出 / id 可用性）" -ForegroundColor Cyan
+    $batch2 = Invoke-Json "$BaseUrl/api/v1/admin/redemptions/batch" "Post" @{ count = 2; credit_yuan = "2.00" } $rootH
+    Assert-True ($batch2.ok -and $batch2.data.codes.Count -eq 2) "批量发卡返回 2 个明文卡密"
+
+    $rl = Invoke-Json "$BaseUrl/api/v1/admin/redemptions?page_size=1" "Get" $null $rootH
+    $rid = $rl.data.data[0].id
+    Assert-True ($rid -gt 0) "卡密列表返回数字 id（管理操作可用）"
+    $dis = Invoke-Json "$BaseUrl/api/v1/admin/redemptions/$rid/disable" "Post" @{} $rootH
+    Assert-True ($dis.ok -and $dis.data.status -eq "disabled") "按 id 禁用卡密成功"
+
+    $bl = Invoke-Json "$BaseUrl/api/v1/admin/redemptions/batch" "Get" $null $rootH
+    Assert-True ($bl.ok -and $bl.data.total -ge 1) "批次聚合视图可读"
+    Assert-True ($null -ne $bl.data.data[0].credit_yuan) "批次视图含 credit_yuan"
+
+    $audit = Invoke-Json "$BaseUrl/api/v1/admin/audit-logs?page_size=5" "Get" $null $rootH
+    Assert-True ($audit.ok -and $audit.data.filtered -eq $true) "审计日志支持过滤（filtered=true）"
+    Assert-True ($audit.data.total -ge 1) "审计日志有记录（发卡已入审计）"
+    Assert-True ($audit.data.data[0].id -gt 0) "审计记录返回 id"
+    $act = $audit.data.data[0].action
+    $af = Invoke-Json "$BaseUrl/api/v1/admin/audit-logs?action=$([uri]::EscapeDataString($act))" "Get" $null $rootH
+    Assert-True ($af.ok -and $af.data.total -ge 1) "按 action 过滤审计有效（$act）"
+
+    $csvResp = Invoke-WebRequest "$BaseUrl/api/v1/usage/export" -Headers $rootH -UseBasicParsing
+    Assert-True ($csvResp.StatusCode -eq 200) "用量导出 200"
+    Assert-True ($csvResp.Headers['Content-Type'] -like "text/csv*") "导出 Content-Type 为 text/csv"
+    Assert-True ($csvResp.Headers['Content-Disposition'] -like "*attachment*") "导出为附件下载"
+    Assert-True ($csvResp.Headers['Cache-Control'] -eq "no-store") "导出 no-store"
+
+    $csvAdmin = Invoke-WebRequest "$BaseUrl/api/v1/admin/usage/export?user_id=1" -Headers $rootH -UseBasicParsing
+    Assert-True ($csvAdmin.StatusCode -eq 200) "管理端跨用户导出 200"
+
 }
 finally {
     if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }

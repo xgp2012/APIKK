@@ -203,10 +203,13 @@ onMounted(load)
           </li>
         </ul>
         <p class="mt-2 text-[11px] leading-relaxed text-text-3">
-          提现审批 / 开票处理页面尚未接入（后端 <code class="font-mono">/admin/withdrawals</code>、
-          <code class="font-mono">/admin/invoices</code> 已就绪），当前仅展示计数。
+          提现审批 / 发票处理 / 卡密 / 审计日志均已接入后台，可从下方快捷入口进入。
         </p>
         <div class="mt-3 flex flex-wrap gap-1.5">
+          <UiButton to="/admin/withdrawals" size="sm" variant="outline">提现</UiButton>
+          <UiButton to="/admin/invoices" size="sm" variant="outline">发票</UiButton>
+          <UiButton to="/admin/redemptions" size="sm" variant="outline">卡密</UiButton>
+          <UiButton to="/admin/audit-logs" size="sm" variant="outline">审计</UiButton>
           <UiButton to="/admin/channels" size="sm" variant="outline">渠道</UiButton>
           <UiButton to="/admin/pricing" size="sm" variant="outline">定价</UiButton>
           <UiButton to="/admin/orders" size="sm" variant="outline">订单</UiButton>

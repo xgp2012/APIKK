@@ -7,8 +7,8 @@
  *   POST /admin/orders/{no}/refund     { remark }             → { order, balance_micro }（强制 root 或 step-up）
  *
  * 说明：
- * - 订单列表不回显用户标识（model.Order 的 ID/UserID 都是 `json:"-"`），
- *   只能按 user_id 过滤，无法在表格里显示邮箱；这是后端契约限制，不是前端缺字段；
+ * - 订单列表已返回 user_id（后端 model.Order 的 UserID 已改为 json:"user_id"），表格可展示「用户 ID」列，
+ *   仍不返回邮箱；按用户过滤需填用户 UUID/ID；
  * - 状态机：created → pending → paid / closed / failed；已支付才能退款，已退款不能补单。
  */
 import type { ApiListResponse, ApiOrder, OrderSettleResponse } from '~/utils/api-types'
@@ -179,7 +179,7 @@ onMounted(load)
       <UiInput v-model="userFilter" label="按用户过滤（UUID）" size="sm" placeholder="留空为全部用户" />
       <div class="flex items-end">
         <p class="text-[11px] leading-relaxed text-text-3">
-          后端订单不回显用户 ID / 邮箱，表格只能展示订单自身字段；按用户过滤需填用户 UUID。
+          订单列表已返回 user_id，可展示用户列；仍不返回邮箱，按用户过滤需填用户 UUID / ID。
         </p>
       </div>
     </div>
@@ -195,6 +195,7 @@ onMounted(load)
       <UiTable
         :columns="[
           { key: 'order_no', title: '订单号' },
+          { key: 'user_id', title: '用户 ID', hideOnMobile: true },
           { key: 'kind', title: '类型', hideOnMobile: true },
           { key: 'amount_micro', title: '应付（元）', numeric: true },
           { key: 'credit_micro', title: '到账（元）', numeric: true },
@@ -212,6 +213,9 @@ onMounted(load)
       >
         <template #cell-order_no="{ row }">
           <code class="font-mono text-xs text-text-2">{{ row.order_no }}</code>
+        </template>
+        <template #cell-user_id="{ row }">
+          <span class="font-mono text-[11px] text-text-3">{{ row.user_id ?? '—' }}</span>
         </template>
         <template #cell-amount_micro="{ row }">{{ formatMicro(Number(row.amount_micro)) }}</template>
         <template #cell-credit_micro="{ row }">{{ formatMicro(Number(row.credit_micro)) }}</template>
