@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gatehub/gatehub/internal/auth"
@@ -25,6 +26,7 @@ import (
 	"github.com/gatehub/gatehub/internal/store"
 	"github.com/gatehub/gatehub/internal/store/openstore"
 	"github.com/gatehub/gatehub/internal/usage"
+	"github.com/gatehub/gatehub/internal/webui"
 )
 
 // App 进程内全部组件。
@@ -148,6 +150,13 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 	}
 
 	httpapi.SetTrustedProxies(cfg.Server.TrustedProxies)
+	// 单二进制不分离形态：把编进二进制的前端产物交给静态托管（server.static_dir 仍可覆盖）。
+	if site, ok := webui.FS(); ok {
+		httpapi.SetEmbeddedSite(site)
+		log.Info("前端产物已内嵌进二进制，站点由网关自身托管（无需单独部署 web 目录）")
+	} else if strings.TrimSpace(cfg.Server.StaticDir) == "" {
+		log.Info("未内嵌前端产物：当前为纯 API 形态（可用 scripts/web-embed.ps1 同步产物后重建）")
+	}
 	a.Srv = httpapi.NewServer(httpapi.Deps{
 		Cfg:        cfg,
 		Log:        log,
@@ -190,6 +199,7 @@ func (a *App) Run(ctx context.Context) error {
 			"config_hash", a.Cfg.Hash(),
 			"ephemeral_keys", a.EphemeralKeys,
 			"auto_tls", a.tlsConfigured(),
+			"web_embedded", webui.Available(),
 		)
 		a.serve(errCh)
 	}()

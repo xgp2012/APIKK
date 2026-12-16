@@ -67,6 +67,14 @@ mkdir -p "${TMP_DIR}/bin"
 # 1) 构建 linux/amd64 静态二进制（install.sh 的 GATEHUB_BIN_SRC 会用它们）
 # ---------------------------------------------------------------------------
 log "构建 linux/amd64 二进制到 ${TMP_DIR}/bin"
+# 前端产物存在时先同步进 internal/webui/assets，使被测二进制携带内嵌站点
+# （install.sh 探测到 web_embedded=true 时不会再去拉 web 包）。
+if [ -f "${REPO_ROOT}/web/.output/public/index.html" ]; then
+  log "同步前端产物 → internal/webui/assets（内嵌站点）"
+  ( cd "${REPO_ROOT}" && ./scripts/web-embed.sh )
+else
+  warn "web/.output/public 不存在：被测二进制不含内嵌站点（pnpm build 后重跑可覆盖该路径）"
+fi
 (
   cd "${REPO_ROOT}"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \

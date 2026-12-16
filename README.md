@@ -123,8 +123,19 @@ pwsh -File tests/mysql-integration.ps1 -Docker          # 拉起临时 mysql:8.0
 pwsh -File tests/mysql-integration.ps1 -Dsn "u:p@tcp(127.0.0.1:3306)/gatehub_test?parseTime=true&loc=UTC&multiStatements=true"
 ```
 
-前端与站点：`pwsh -File scripts/dev.ps1 web` 起 Nuxt dev（默认 :8421，代理到 :8420）；构建后用
-`server.static_dir: web/.output/public` 让网关同源托管，单进程即可对外（lite 形态）。
+前端与站点（**前后端不分离**：产物编进二进制，单进程单端口对外）：
+
+```powershell
+pwsh -File scripts/dev.ps1 web          # 开发期：Nuxt dev（:8421 代理到 :8420）
+pwsh -File scripts/dev.ps1 embed        # 发布期：web/.output/public → internal/webui/assets
+pwsh -File scripts/dev.ps1 build        # 编出的 gatehub 自带站点（go:embed）
+.\bin\gatehub.exe -version              # gatehub 0.1.0 web_embedded=true
+```
+
+`internal/webui/assets` 是构建产物（已 gitignore），由 `scripts/web-embed.ps1`（或
+`make web-embed` / `make all`）从 `web/.output/public` 同步；未同步时构建仍可用，只是
+只提供 API。`server.static_dir` 保留为**覆盖**手段：要在不重建二进制的前提下换站点时，
+把它指向外部目录即可，配置了但不可用会自动回退内嵌站点。
 
 ---
 
@@ -139,10 +150,11 @@ pwsh -File tests/mysql-integration.ps1 -Dsn "u:p@tcp(127.0.0.1:3306)/gatehub_tes
 │   └── cli/            # gatehubctl：migrate / create-admin / seed / doctor / version
 ├── internal/           # config  model  store  cache  ratelimit  security  sse
 │                       # billing  quota  upstream  catalog  auth  httpapi  proxy
-│                       # routing  usage  payment  affiliate  observability
+│                       # routing  usage  payment  affiliate  observability  webui
+│                       # webui：//go:embed 前端产物（单二进制不分离形态）
 ├── migrations/         # 0001_init.up/down.sql、0002_seed.*（expand/contract 迁移）
 ├── api/                # openapi.yaml（契约源）
-├── web/                # Nuxt 4 前端（同一份代码 node-server / static 双 preset）
+├── web/                # Nuxt 4 前端（产物由 web-embed 同步进 internal/webui/assets）
 ├── deploy/
 │   ├── install.sh              # 13 步幂等安装（含升级/回滚/卸载/离线/dry-run）
 │   ├── uninstall.sh            # 停止并 disable unit，--keep-data 保留数据
@@ -152,7 +164,9 @@ pwsh -File tests/mysql-integration.ps1 -Dsn "u:p@tcp(127.0.0.1:3306)/gatehub_tes
 │   ├── docker-compose.yml      # 六服务 + healthcheck + depends_on
 │   └── Dockerfile              # 多阶段：golang:1.24 → distroless/static:nonroot
 ├── scripts/
-│   ├── dev.ps1                 # Windows 开发脚本（run|build|test|gc|web|clean|doctor）
+│   ├── dev.ps1                 # Windows 开发脚本（run|build|test|gc|web|clean|doctor|embed）
+│   ├── web-embed.ps1           # 前端产物 → internal/webui/assets（Windows）
+│   ├── web-embed.sh            # 同上（Linux/macOS/CI，make web-embed 调用）
 │   └── e2e-install.sh          # debian:12 容器冒烟（CI）
 ├── .github/workflows/ci.yml    # lint / test / build / web / e2e-install
 ├── docs/                       # CONTRACTS.md（冻结契约）runbook.md ADR-001-compat.md
@@ -176,11 +190,13 @@ make lint         # go vet（+ 有则 golangci-lint）
 make check        # fmt + vet + test（提交前）
 make web-install  # cd web && pnpm install
 make web-build    # cd web && pnpm build
+make web-embed    # 前端产物编进二进制（单二进制/不分离形态）
+make all          # check + web-build + web-embed + build（一步出「自带站点」的二进制）
 make migrate-up   # go run ./cmd/cli migrate up
 make migrate-down # go run ./cmd/cli migrate down 1
 make run          # 内存模式启动（127.0.0.1:8420）
 make clean        # 删除 bin/ coverage/ web/.output web/.nuxt
-make ci           # check + build + web-build
+make ci           # check + web-build + web-embed + build
 ```
 
 **gatehubctl（运维 CLI）**

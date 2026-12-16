@@ -29,7 +29,7 @@
 | `mode` | `lite` | `lite` / `full` / `cluster` |
 | `cors_allow_origins` | `["*"]` | 控制面 `Origin` 白名单；生产请显式列举 |
 | `allow_private_upstream` | `false` | 允许渠道 `base_url` 指向环回/私网/明文 http。**生产必须 false**（SSRF 防线）；仅本地联调或纯内网（vLLM/Ollama）开启，云元数据地址始终拒绝 |
-| `static_dir` | 空 | 前端构建产物目录（如 `web/.output/public`）。非空时网关同源托管站点：未命中页面回退 `index.html`、`/_nuxt/**` 长缓存、`/v1` 与 `/api` 优先于静态路由；留空则由独立 web 服务或 CDN 承载 |
+| `static_dir` | 空 | 站点来源**覆盖**项。发行二进制默认已把前端产物 `//go:embed` 编进自身（`gatehub -version` 显示 `web_embedded=true`），此时留空即由网关同源托管站点，单二进制单端口即可对外。仅当要在「不重建二进制」的前提下换站点时，才把它指向外部目录（如 `web/.output/public`）；配置了但目录不可用会自动回退内嵌站点。两种来源行为一致：未命中页面回退 `index.html`、`/_nuxt/**` 长缓存、`/v1` 与 `/api` 优先于静态路由 |
 
 ## store / db / redis（存储）
 

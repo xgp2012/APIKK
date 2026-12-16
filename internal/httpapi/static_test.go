@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/gatehub/gatehub/internal/config"
 )
@@ -130,5 +132,152 @@ func TestSafeStaticPath(t *testing.T) {
 		if !safeStaticPath(p) {
 			t.Fatalf("%q 应被允许", p)
 		}
+	}
+}
+
+// withEmbeddedSite 在单个用例内替换内嵌站点根，用例结束自动还原（避免污染其它测试）。
+func withEmbeddedSite(t *testing.T, root fs.FS) {
+	t.Helper()
+	prev := embeddedSite
+	SetEmbeddedSite(root)
+	t.Cleanup(func() { SetEmbeddedSite(prev) })
+}
+
+// seedEmbeddedSite 造一份内存版 Nuxt 产物（形状与 seedStaticDir 一致）。
+func seedEmbeddedSite() fstest.MapFS {
+	return fstest.MapFS{
+		"index.html":          {Data: []byte("<html><body>embedded-index</body></html>")},
+		"pricing/index.html":  {Data: []byte("<html><body>embedded-pricing</body></html>")},
+		"_nuxt/app.abc123.js": {Data: []byte("console.log('embedded')")},
+		"robots.txt":          {Data: []byte("User-agent: *")},
+	}
+}
+
+// TestEmbeddedSiteServesFilesAndFallback 断言内嵌站点与外部目录行为等价。
+func TestEmbeddedSiteServesFilesAndFallback(t *testing.T) {
+	withEmbeddedSite(t, seedEmbeddedSite())
+	h := newStaticTestServer(t, "")
+
+	cases := []struct {
+		name       string
+		method     string
+		path       string
+		accept     string
+		wantStatus int
+		wantBody   string
+		wantCache  string
+	}{
+		{"根路径", http.MethodGet, "/", "text/html", 200, "embedded-index", "no-cache"},
+		{"预渲染目录页", http.MethodGet, "/pricing", "text/html", 200, "embedded-pricing", "no-cache"},
+		{"哈希资源长缓存", http.MethodGet, "/_nuxt/app.abc123.js", "*/*", 200, "embedded", "immutable"},
+		{"普通静态文件", http.MethodGet, "/robots.txt", "*/*", 200, "User-agent", "max-age=3600"},
+		{"未命中页面回退 index", http.MethodGet, "/console/tokens", "text/html", 200, "embedded-index", "no-cache"},
+		{"未命中资源不回退", http.MethodGet, "/missing.png", "image/png", 404, "", ""},
+		{"POST 不回退", http.MethodPost, "/console", "text/html", 405, "", ""},
+		{"路径穿越被拒", http.MethodGet, "/../etc/passwd", "text/html", 404, "", ""},
+		{"隐藏文件被拒", http.MethodGet, "/.env", "text/html", 404, "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			req := httptest.NewRequest(c.method, c.path, nil)
+			req.Header.Set("Accept", c.accept)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != c.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, c.wantStatus, rec.Body.String())
+			}
+			if c.wantBody != "" && !strings.Contains(rec.Body.String(), c.wantBody) {
+				t.Fatalf("body 未包含 %q: %s", c.wantBody, rec.Body.String())
+			}
+			if c.wantCache != "" {
+				if got := rec.Header().Get("Cache-Control"); !strings.Contains(got, c.wantCache) {
+					t.Fatalf("Cache-Control = %q, 期望包含 %q", got, c.wantCache)
+				}
+			}
+		})
+	}
+}
+
+// TestEmbeddedSiteContentType 断言内嵌资源带正确的 Content-Type（浏览器才能执行脚本/样式）。
+func TestEmbeddedSiteContentType(t *testing.T) {
+	withEmbeddedSite(t, seedEmbeddedSite())
+	h := newStaticTestServer(t, "")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_nuxt/app.abc123.js", nil))
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("Content-Type = %q，期望包含 javascript", ct)
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", got)
+	}
+}
+
+// TestEmbeddedSiteHeadAndRange 断言 HEAD 与 Range 请求由 ServeContent 正确处理。
+func TestEmbeddedSiteHeadAndRange(t *testing.T) {
+	withEmbeddedSite(t, seedEmbeddedSite())
+	h := newStaticTestServer(t, "")
+
+	head := httptest.NewRecorder()
+	h.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/robots.txt", nil))
+	if head.Code != 200 || head.Body.Len() != 0 {
+		t.Fatalf("HEAD 期望 200 且空体，实际 %d / %d 字节", head.Code, head.Body.Len())
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	req.Header.Set("Range", "bytes=0-3")
+	part := httptest.NewRecorder()
+	h.ServeHTTP(part, req)
+	if part.Code != http.StatusPartialContent {
+		t.Fatalf("Range 期望 206，实际 %d", part.Code)
+	}
+	if got := part.Body.String(); got != "User" {
+		t.Fatalf("Range 正文 = %q，期望 %q", got, "User")
+	}
+}
+
+// TestEmbeddedSiteMissingIndexNotMounted 断言产物残缺（无 index.html）时不挂载站点，避免返回空页面。
+func TestEmbeddedSiteMissingIndexNotMounted(t *testing.T) {
+	withEmbeddedSite(t, fstest.MapFS{"robots.txt": {Data: []byte("User-agent: *")}})
+	h := newStaticTestServer(t, "")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("缺 index.html 时应 404，实际 %d", rec.Code)
+	}
+}
+
+// TestStaticDirWinsOverEmbedded 断言显式配置且可用的 static_dir 优先于内嵌产物（支持在线替换站点）。
+func TestStaticDirWinsOverEmbedded(t *testing.T) {
+	withEmbeddedSite(t, seedEmbeddedSite())
+	h := newStaticTestServer(t, seedStaticDir(t))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(rec.Body.String(), "root-index") {
+		t.Fatalf("static_dir 未优先：%s", rec.Body.String())
+	}
+}
+
+// TestEmbeddedSiteFallsBackWhenStaticDirInvalid 断言 static_dir 配了但不可用时回退到内嵌站点。
+func TestEmbeddedSiteFallsBackWhenStaticDirInvalid(t *testing.T) {
+	withEmbeddedSite(t, seedEmbeddedSite())
+	h := newStaticTestServer(t, filepath.Join(t.TempDir(), "missing"))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "embedded-index") {
+		t.Fatalf("期望回退到内嵌站点，实际 %d / %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestSetEmbeddedSiteNilDisables 断言显式置空可关闭内嵌站点（纯 API 形态）。
+func TestSetEmbeddedSiteNilDisables(t *testing.T) {
+	withEmbeddedSite(t, nil)
+	if embeddedSite != nil {
+		t.Fatal("SetEmbeddedSite(nil) 未能清空内嵌站点")
+	}
+	h := newStaticTestServer(t, "")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("内嵌站点禁用时 / 应 404，实际 %d", rec.Code)
 	}
 }

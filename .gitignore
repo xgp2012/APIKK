@@ -24,6 +24,10 @@ web/.cache/
 web/dist/
 pnpm-store/
 
+# 内嵌前端产物（由 scripts/web-embed.ps1 从 web/.output/public 同步，不进版本库）
+/internal/webui/assets/*
+!/internal/webui/assets/.gitkeep
+
 # 数据与备份
 *.sqlite
 /backups/

@@ -11,6 +11,9 @@ package httpapi
 //   - 路径穿越（..、反斜杠、NUL）一律 404，隐藏文件（. 开头段）不对外。
 
 import (
+	"io"
+	"io/fs"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -20,27 +23,156 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// mountStaticSite 在路由末尾挂载静态站点（仅在配置了 server.static_dir 时生效）。
+// embeddedSite 是编进二进制的站点根目录（单二进制不分离形态）。
+// 为空表示该构建未内嵌前端产物；由装配层通过 SetEmbeddedSite 注入。
+var embeddedSite fs.FS
+
+// SetEmbeddedSite 注册内嵌站点根（进程启动早期调用，参数 nil 表示禁用）。
+//
+// 与 server.static_dir 的关系：static_dir 显式配置且目录可用时优先使用外部目录
+// （便于不重建二进制的前提下在线替换站点）；否则回退到内嵌站点。
+func SetEmbeddedSite(root fs.FS) { embeddedSite = root }
+
+// mountStaticSite 在路由末尾挂载静态站点。
+//
+// 站点来源优先级：
+//  1. server.static_dir 指向的可用目录（外部站点，可热替换）；
+//  2. 编进二进制的内嵌站点（单二进制不分离形态，默认发布方式）；
+//  3. 都没有 → 不挂载（纯 API 形态）。
 func (s *Server) mountStaticSite(r chi.Router) {
 	dir := ""
 	if s.Cfg != nil {
 		dir = strings.TrimSpace(s.Cfg.Server.StaticDir)
 	}
-	if dir == "" {
+	if dir != "" {
+		abs, err := filepath.Abs(dir)
+		if err == nil && dirExists(abs) && fileExists(filepath.Join(abs, "index.html")) {
+			if s.Log != nil {
+				s.Log.Info("静态站点使用外部目录", "dir", abs)
+			}
+			handler := func(w http.ResponseWriter, r *http.Request) {
+				s.serveStaticFile(abs, w, r)
+			}
+			r.Get("/*", handler)
+			r.Head("/*", handler)
+			return
+		}
+		if s.Log != nil {
+			s.Log.Warn("静态站点目录不可用，尝试内嵌站点", "dir", dir, "err", errString(err))
+		}
+	}
+
+	if embeddedSite == nil {
 		return
 	}
-	abs, err := filepath.Abs(dir)
-	if err != nil || !dirExists(abs) {
+	if st, err := fs.Stat(embeddedSite, "index.html"); err != nil || st.IsDir() {
 		if s.Log != nil {
-			s.Log.Warn("静态站点目录不可用，已跳过挂载", "dir", dir, "err", errString(err))
+			s.Log.Warn("内嵌站点缺少 index.html，已跳过挂载", "err", errString(err))
 		}
 		return
 	}
+	if s.Log != nil {
+		s.Log.Info("静态站点使用二进制内嵌产物（单二进制形态）")
+	}
 	handler := func(w http.ResponseWriter, r *http.Request) {
-		s.serveStaticFile(abs, w, r)
+		s.serveEmbeddedSite(embeddedSite, w, r)
 	}
 	r.Get("/*", handler)
 	r.Head("/*", handler)
+}
+
+// serveEmbeddedSite 处理单个内嵌资源请求，语义与 serveStaticFile 保持一致：
+// 长缓存哈希资源、no-cache 页面、页面导航回退 index.html、其余 404。
+func (s *Server) serveEmbeddedSite(root fs.FS, w http.ResponseWriter, r *http.Request) {
+	reqPath := r.URL.Path
+	if reqPath == "" || reqPath == "/" {
+		reqPath = "/index.html"
+	}
+	if !safeStaticPath(reqPath) {
+		http.NotFound(w, r)
+		return
+	}
+
+	rel := strings.TrimPrefix(path.Clean("/"+reqPath), "/")
+	if rel == "" || rel == "." {
+		rel = "index.html"
+	}
+	name := rel
+	if st, err := fs.Stat(root, rel); err == nil && st.IsDir() {
+		name = path.Join(rel, "index.html")
+	}
+	if serveEmbeddedFile(root, name, w, r) {
+		return
+	}
+	s.embeddedFallback(root, w, r)
+}
+
+// serveEmbeddedFile 命中内嵌文件则写出并返回 true；未命中/不可读返回 false。
+func serveEmbeddedFile(root fs.FS, name string, w http.ResponseWriter, r *http.Request) bool {
+	f, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		return false
+	}
+	rs, ok := f.(io.ReadSeeker)
+	if !ok {
+		return false
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", staticCacheControl(name))
+	if ct := contentTypeFor(name); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	// 内嵌文件的 ModTime 为零值，ServeContent 会自动省略 Last-Modified；
+	// Range/条件请求仍由它处理。
+	http.ServeContent(w, r, path.Base(name), st.ModTime(), rs)
+	return true
+}
+
+// embeddedFallback 内嵌站点的 SPA 回退：仅对页面导航请求返回 index.html，其余 404。
+func (s *Server) embeddedFallback(root fs.FS, w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.NotFound(w, r)
+		return
+	}
+	if !wantsHTML(r) || looksLikeAsset(r.URL.Path) {
+		http.NotFound(w, r)
+		return
+	}
+	if serveEmbeddedFile(root, "index.html", w, r) {
+		return
+	}
+	http.NotFound(w, r)
+}
+
+// contentTypeFor 按扩展名推断 Content-Type；未知扩展名返回空串交给上层嗅探。
+func contentTypeFor(name string) string {
+	ext := path.Ext(name)
+	if ext == "" {
+		return ""
+	}
+	if ct := mime.TypeByExtension(ext); ct != "" {
+		return ct
+	}
+	switch strings.ToLower(ext) {
+	case ".json":
+		return "application/json; charset=utf-8"
+	case ".xml":
+		return "application/xml; charset=utf-8"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	case ".webmanifest":
+		return "application/manifest+json"
+	case ".woff2":
+		return "font/woff2"
+	case ".mjs":
+		return "text/javascript; charset=utf-8"
+	}
+	return ""
 }
 
 // dirExists 判断目录存在且确实是目录。

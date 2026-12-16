@@ -8,6 +8,7 @@
 #   pwsh -File scripts/dev.ps1 web        启动 Nuxt 开发服务器
 #   pwsh -File scripts/dev.ps1 clean      删除 bin/、coverage/、web/.output、web/.nuxt
 #   pwsh -File scripts/dev.ps1 doctor     gatehubctl doctor（对 config.local.yaml 体检）
+#   pwsh -File scripts/dev.ps1 embed      把前端产物编进二进制（单二进制/不分离形态）
 #
 # 参数：
 #   -Config <path>   覆盖配置文件（默认 config.local.yaml）
@@ -16,7 +17,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('run', 'build', 'test', 'gc', 'web', 'clean', 'doctor', 'smoke')]
+    [ValidateSet('run', 'build', 'test', 'gc', 'web', 'clean', 'doctor', 'smoke', 'embed')]
     [string]$Action = 'run',
 
     [string]$Config = 'config.local.yaml',
@@ -167,7 +168,32 @@ function Invoke-Clean {
         $full = Join-Path $RepoRoot $p
         if (Test-Path $full) { Remove-Item -Recurse -Force $full; Write-Host "    - 已删除 $p" }
     }
+    $embedScript = Join-Path $PSScriptRoot 'web-embed.ps1'
+    if (Test-Path $embedScript) {
+        & powershell -ExecutionPolicy Bypass -File $embedScript -Clean | Out-Null
+        Write-Host '    - 已清空 internal/webui/assets（内嵌前端产物）'
+    }
     Write-Ok '清理完成'
+}
+
+# ---------------------------------------------------------------------------
+# embed：把 web/.output/public 同步进 internal/webui/assets（单二进制形态）
+# ---------------------------------------------------------------------------
+function Invoke-Embed {
+    $embedScript = Join-Path $PSScriptRoot 'web-embed.ps1'
+    if (-not (Test-Path $embedScript)) { Fail "缺少脚本 $embedScript" }
+    if (-not (Test-Path (Join-Path $RepoRoot 'web\.output\public'))) {
+        Write-Step '未找到 web/.output/public，先执行 pnpm build'
+        Assert-Command pnpm '请安装 Node 20+ 与 pnpm 9+'
+        Push-Location (Join-Path $RepoRoot 'web')
+        try {
+            & pnpm build
+            if ($LASTEXITCODE -ne 0) { Fail 'pnpm build 失败' }
+        }
+        finally { Pop-Location }
+    }
+    & powershell -ExecutionPolicy Bypass -File $embedScript
+    if ($LASTEXITCODE -ne 0) { Fail "前端产物同步失败（exit=$LASTEXITCODE）" }
 }
 
 # ---------------------------------------------------------------------------
@@ -208,5 +234,6 @@ switch ($Action) {
     'clean' { Invoke-Clean }
     'doctor' { Invoke-Doctor }
     'smoke' { Invoke-Smoke }
-    default { Fail "未知动作 $Action（可用：run|build|test|gc|web|clean|doctor|smoke）" }
+    'embed' { Invoke-Embed }
+    default { Fail "未知动作 $Action（可用：run|build|test|gc|web|clean|doctor|smoke|embed）" }
 }

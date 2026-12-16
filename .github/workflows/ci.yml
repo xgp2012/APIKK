@@ -122,6 +122,23 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
+      # 发行二进制默认内嵌前端（单二进制/不分离形态）：取 web job 的产物，取不到就构建纯 API 二进制。
+      - name: 下载前端产物（内嵌用，可缺省）
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: web-output
+          path: web/.output
+
+      - name: 同步前端产物进二进制
+        run: |
+          set -euo pipefail
+          if ./scripts/web-embed.sh; then
+            echo "已内嵌前端产物"
+          else
+            echo "::warning::未取到前端产物，本次构建只提供 API（web job 失败或未产出 .output/public）"
+          fi
+
       - name: 构建三个静态二进制
         env:
           CGO_ENABLED: "0"

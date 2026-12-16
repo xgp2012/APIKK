@@ -11,10 +11,13 @@
 #     -v gatehub-data:/var/lib/gatehub -v gatehub-etc:/etc/gatehub \
 #     -e GATEHUB_LITE=true ghcr.io/gatehub/gatehub:latest
 #
-# 说明：本镜像只打「后端三二进制」。lite 形态还需要 web 预渲染产物
-# （go:embed 进二进制时在构建前 `cd web && pnpm build:static`，并在下方 builder
-# 阶段加一行 `COPY web/.output/public ./web/.output/public`）；full 形态的 Nuxt
-# 产物由 deploy/docker-compose.yml 的 web 服务（官方 Node 镜像）承载。
+# 说明：镜像内三个后端二进制默认「自带站点」——前端产物经 //go:embed 编进 gatehub，
+# 因此 lite 形态单进程即可提供站点 + 数据面 + 控制面，不需要 web 目录或 Node 运行时。
+# 构建前置一步（仓库根目录）：
+#   cd web && pnpm build && cd .. && ./scripts/web-embed.sh
+# 同步后的 internal/webui/assets 会随下方 `COPY internal ./internal` 进入 builder 阶段；
+# 未同步时镜像仍可构建，只是只提供 API（`gatehub -version` 会显示 web_embedded=false）。
+# full 形态的 Nuxt SSR 产物由 deploy/docker-compose.yml 的 web 服务（官方 Node 镜像）承载。
 # ---------------------------------------------------------------------------
 
 ARG GO_VERSION=1.24

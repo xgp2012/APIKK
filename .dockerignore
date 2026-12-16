@@ -1,0 +1,34 @@
+# Docker 构建上下文瘦身（不改变产物：内部只 COPY cmd/ internal/ migrations/ api/）
+#
+# 注意：不要排除 internal/webui/assets —— 前端产物同步进来后，
+# 会随 `COPY internal ./internal` 一起进 builder 阶段并被 //go:embed 编入二进制。
+
+.git
+.github
+.idea
+.vscode
+bin/
+dist/
+coverage/
+tmp/
+spill/
+backups/
+tests/
+docs/
+
+web/node_modules/
+web/.nuxt/
+web/.output/
+web/.data/
+web/.nitro/
+web/.cache/
+web/dist/
+
+*.log
+*.exe
+*.test
+*.out
+config.local.yaml
+config.yaml
+*.key
+*.token

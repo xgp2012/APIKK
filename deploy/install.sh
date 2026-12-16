@@ -80,6 +80,7 @@ INSTALL_STARTED_TS=""
 STAGING_DIR=""
 TMP_DIR=""
 BINARY_INSTALLED=0
+WEB_EMBEDDED=0             # 1 = 安装的二进制已内嵌前端产物（无需外部 web 目录）
 MIGRATION_BEFORE=0
 MIGRATION_AFTER=0
 MIGRATION_APPLIED=0
@@ -168,8 +169,9 @@ GateHub 一键安装 / 运维脚本
   --uninstall                卸载（停止并 disable unit）
   --keep-data                与 --uninstall 搭配：保留 /var/lib/gatehub 与 /etc/gatehub
   --offline <目录>           从离线包目录安装（内含二进制 + SHA256SUMS，可选 web/ 或 gatehub-web-<ver>.tar.gz）
-  --web-src <目录>           使用本机前端构建产物（含 public/ 与 server/，如 web/.output）
-                             为 lite 形态补齐内嵌站点；取不到时降级为「仅 API」不阻断安装
+  --web-src <目录>           覆盖站点来源：用本机前端构建产物（含 public/ 与 server/，如 web/.output）
+                             发行制品默认已把站点内嵌进 gatehub（单二进制、单端口，不需要该参数）；
+                             仅在需要「不重建二进制就换站点」时才用它，并会把 static_dir 指回外部目录
   --dry-run                  只打印将要执行的命令，不落盘
   -h, --help                 显示本帮助
 
@@ -962,11 +964,34 @@ step_binary() {
     warn "二进制自检失败：${BIN_DIR}/gatehubctl version"
   fi
 
+  # 单二进制不分离形态：发行制品默认把前端产物编进 gatehub，
+  # 此时站点由网关自身同源托管，不需要 ${WEB_DIR}，也不需要 Node 运行时。
+  if gateway_has_embedded_web "${BIN_DIR}/gatehub"; then
+    WEB_EMBEDDED=1
+    ok "前端产物已内嵌进 gatehub（web_embedded=true），站点由网关自身托管"
+    # static_dir 指向不存在的目录会每次启动告警，内嵌形态下显式置空
+    if [ -z "${GATEHUB_WEB_SRC:-}" ] && [ -f "${ETC_DIR}/config.yaml" ]; then
+      run sed -i 's|^  static_dir: .*$|  static_dir: ""|' "${ETC_DIR}/config.yaml"
+    fi
+  fi
+
   step_web_assets
 }
 
-# 前端产物：lite 形态由网关同源托管（server.static_dir → ${WEB_DIR}/public），
-# full 形态交给独立 Nitro 进程（${WEB_DIR}/server）。取不到时降级为「仅 API」，不阻断安装。
+# gateway_has_embedded_web：探测二进制是否内嵌前端产物（`gatehub -version` 输出 web_embedded=true）。
+# 发行制品默认内嵌；源码直编（未跑 scripts/web-embed.sh）时为 false，需外部 static_dir。
+gateway_has_embedded_web() { # $1 = gatehub 二进制路径
+  local bin="${1:-}" out
+  [ -n "${bin}" ] && [ -x "${bin}" ] || return 1
+  out="$("${bin}" -version 2>/dev/null || true)"
+  case "${out}" in
+    *web_embedded=true*) return 0 ;;
+  esac
+  return 1
+}
+
+# 前端产物：二进制已内嵌时不需要外部目录（默认发行形态，单进程单端口）；
+# 未内嵌时按旧逻辑取 --web-src / 离线包 / Release 里的 web 产物，交给 server.static_dir。
 fetch_web_bundle() { # $1 = 目标目录
   local dest="$1" tarball="gatehub-web-${VERSION}.tar.gz"
 
@@ -1008,6 +1033,10 @@ fetch_web_bundle() { # $1 = 目标目录
 }
 
 step_web_assets() {
+  if [ "${WEB_EMBEDDED}" = "1" ] && [ -z "${GATEHUB_WEB_SRC:-}" ]; then
+    ok "站点已内嵌在 ${BIN_DIR}/gatehub 中，跳过外部前端产物（无需 ${WEB_DIR}）"
+    return 0
+  fi
   if [ "${DRY_RUN}" = "1" ]; then
     printf '   %s[dry-run] 获取前端产物到 %s，命中 public/index.html 才落地为 %s%s\n' \
       "${C_DIM}" "${WEB_DIR}.staging" "${WEB_DIR}" "${C_RESET}"
@@ -1022,9 +1051,17 @@ step_web_assets() {
     run mv "${staging}" "${WEB_DIR}"
     run chown -R "${GATEHUB_USER}:${GATEHUB_USER}" "${WEB_DIR}"
     ok "已安装前端产物：${WEB_DIR}/public（lite 形态由网关同源托管）"
+    # 显式 --web-src 覆盖内嵌产物时，static_dir 必须指回外部目录
+    if [ -f "${ETC_DIR}/config.yaml" ]; then
+      run sed -i "s|^  static_dir: .*\$|  static_dir: \"${WEB_DIR}/public\"|" "${ETC_DIR}/config.yaml"
+    fi
   else
     run rm -rf "${staging}"
-    warn "未获取到前端产物：站点需由外部 CDN/Nginx 承载，或用 --web-src 指向构建产物同源目录"
+    if [ "${WEB_EMBEDDED}" = "1" ]; then
+      warn "外部前端产物不可用，继续使用二进制内嵌站点"
+    else
+      warn "未获取到前端产物：站点需由外部 CDN/Nginx 承载，或用 --web-src 指向构建产物同源目录"
+    fi
   fi
 }
 
@@ -1356,6 +1393,7 @@ step_summary() {
  形态         : ${MODE}$([ "${MODE}" = "lite" ] && echo '（单进程：网关 + worker + 预渲染站点 + ACME）' || echo '（gateway + worker + Nuxt SSR + Caddy）')
  访问地址     : ${url}
  管理员       : root   口令：${ADMIN_PASS_SHOWN}
+ 站点来源     : $(if [ "${WEB_EMBEDDED}" = "1" ]; then echo "内嵌于 ${BIN_DIR}/gatehub（单二进制，无需 web 目录）"; else echo "${WEB_DIR}/public（外部静态目录）"; fi)
  配置文件     : ${ETC_DIR}/config.yaml（0600）
  密钥目录     : ${ETC_DIR}（0700；master.key / pepper.key / origin.token / cdn.token）
  二进制       : ${BIN_DIR}/{gatehub,gatehubctl}$([ "${MODE}" = "full" ] && echo ',gatehub-worker')

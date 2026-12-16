@@ -8,9 +8,9 @@ VERSION  ?= 0.1.0
 LDFLAGS  := -s -w -X main.version=$(VERSION)
 GOFLAGS  := -trimpath
 
-.PHONY: all build build-gateway build-worker build-cli test test-race lint vet cover web web-build web-install migrate-up migrate-down run clean fmt check ci
+.PHONY: all build build-gateway build-worker build-cli test test-race lint vet cover web web-build web-install web-embed web-embed-check migrate-up migrate-down run clean fmt check ci
 
-all: check build web-build
+all: check web-build web-embed build
 
 ## 构建全部二进制（静态链接，CGO_ENABLED=0 由 CI/部署脚本设置）
 build: build-gateway build-worker build-cli
@@ -57,6 +57,13 @@ web:
 web-build:
 	cd web && $(PNPM) run build
 
+## 把前端产物编进二进制（前后端不分离形态：单个 gatehub 即可提供站点）
+web-embed:
+	./scripts/web-embed.sh
+
+web-embed-check:
+	./scripts/web-embed.sh --check
+
 ## 数据库迁移（需要 MySQL）
 migrate-up:
 	$(GO) run ./cmd/cli migrate up
@@ -70,6 +77,7 @@ run: build-gateway
 
 clean:
 	rm -rf $(BIN) coverage web/.output web/.nuxt
+	./scripts/web-embed.sh --clean || true
 
-## CI 等价命令
-ci: check build web-build
+## CI 等价命令（含前端内嵌：产物先构建，再进二进制）
+ci: check web-build web-embed build

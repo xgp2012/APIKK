@@ -13,6 +13,7 @@
 | M2 商业化 | ✅ | 易支付双签名、卡密、首充/阶梯赠送、两级分销、提现、发票；`tests/e2e-commerce.ps1` 全绿 |
 | M2.5 安全加固 | ✅ | TOTP（RFC6238）+ 可选强制 2FA、jti 黑名单即时吊销、step-up 六类敏感操作 |
 | M3 前端 | ✅ | Nuxt 4：111 路由预渲染 0 错误；控制台/后台（含提现/发票/卡密/审计四页）已接真实 API |
+| M3.5 前后端不分离 | ✅ | 前端产物 `//go:embed` 编进 gatehub（`-version` → `web_embedded=true`）；单二进制单端口即含站点，无需 web 目录 / Node 运行时 |
 | M4 部署资产 | ✅（未真机执行） | install.sh（13 步幂等 + 前端产物获取）、systemd、Caddy/nginx、Docker、CI、runbook |
 | M5 稳定性/对账 | ✅ | worker：超时关单（1min）、每小时对账（1h）、usage_logs 分区维护（24h），cache 租约单实例 |
 | M6 多机线性度 | ⬜ | 需真实 MySQL/Redis 与压测环境 |
@@ -24,10 +25,11 @@
 go build ./...                        exit 0
 go vet ./...                          exit 0
 gofmt -l cmd internal tests           无输出
-go test ./... -count=1                18 个包全 ok
+go test ./... -count=1                19 个包全 ok
 tests/smoke.ps1                       ✅
 tests/e2e-chat.ps1                    ✅ 数据面
-tests/e2e-commerce.ps1                ✅ 商业化 + TOTP + 吊销
+tests/e2e-commerce.ps1                ✅ 商业化 + TOTP + 吊销 + 审计/导出
+内嵌站点实测（static_dir 置空）        ✅ 单二进制托管站点 + 深链回退 + Range + API 未被劫持
 bash -n deploy/{install,uninstall}.sh ✅   scripts/e2e-install.sh ✅
 YAML（config×2 / compose / ci / openapi） ✅ 全部可解析
 pnpm build (web/)                     ✅ 111 routes / 0 error
@@ -38,7 +40,8 @@ pnpm build (web/)                     ✅ 111 routes / 0 error
 - **商业化**：发 2 张 5 元卡 → 兑换后余额 5,000,000 / 10,000,000，重复兑换 409；下单 100 元识别首充 → credit 125,000,000（100 + 10% + 阶梯 15）；补单后 135,000,000；重复补单 409；发票 applied（判定金额 100 元）；退款后回到 10,000,000，重复退款 409。
 - **TOTP**：setup 出 32 字符 base32 → 动态码绑定 200 → 空码 step-up 401 → 错码 401 → 正确码发票据 → 同码重放 401。
 - **会话吊销**：登出 204 后旧 access token 立即 401（`gh:jti:black:*`）。
-- **站点同源托管**：`/`、`/pricing`、`/models/gpt-4o-mini`、`/docs/quickstart` 均 200 且标题正确；`/console/*`、`/admin/*` 为 SPA 壳；`/api/v1/health` 仍返回 JSON；缺失资源 404。
+- **站点同源托管（内嵌形态）**：二进制 11.63 MB 前端产物编入（`bin/gatehub.exe` 17.3 → 28.9 MB）；空 `static_dir` 启动后 `/` 42000 字节 200、`/admin/withdrawals` 5814 字节（与该页预渲染 shell 字节数一致）、`/console/tokens` 5586、`/no-such-page` 回退 `index.html` 200、`/missing.js` 404、`/_nuxt/<hash>.js` 6472 字节 200 且 `immutable` + `nosniff`、`/robots.txt` Range 请求 206 `bytes 0-9/313`、`/blog/*/_payload.json` `application/json`；`/api/v1/auth/login` 仍 200 JSON、`/v1/models` 仍 401 JSON。
+- **站点同源托管（外部目录形态，回归）**：`/`、`/pricing`、`/models/gpt-4o-mini`、`/docs/quickstart` 均 200 且标题正确；`/console/*`、`/admin/*` 为 SPA 壳；`/api/v1/health` 仍返回 JSON；缺失资源 404。
 
 ## 3. 已完成模块
 
@@ -54,7 +57,8 @@ pnpm build (web/)                     ✅ 111 routes / 0 error
 | 鉴权与会话 + **TOTP** | `internal/auth/*` | 20+（含 RFC6238 官方向量、jti、重放） |
 | 上游适配器（6 类） | `internal/upstream/*` | 8 |
 | 数据面 | `internal/proxy` + `quota` + `routing` + `usage` | 29 |
-| 控制面 | `internal/httpapi/*`（含静态托管、2FA 守卫） | RBAC/参数/错误体/静态/守卫 |
+| 控制面 | `internal/httpapi/*`（含静态托管外部/内嵌双来源、2FA 守卫） | RBAC/参数/错误体/静态/守卫 |
+| 内嵌站点 | `internal/webui`（`//go:embed all:assets`） | 3（FS 形状 / 前缀剥离 / embed 前缀可读） |
 | 存储（内存） | `internal/store/mem/*` | 全量仓储与状态机 |
 | 存储（MySQL） | `internal/store/mysql/*` + `migrations/*` | 17 纯函数 + 5 集成（需 DSN）+ 分区计划 8 |
 | 支付/分销 | `internal/payment`、`internal/affiliate` | 12 |
@@ -71,7 +75,7 @@ pnpm build (web/)                     ✅ 111 routes / 0 error
 2. **jti 黑名单**：登出与改密写 `gh:jti:black:{jti}`（TTL=剩余有效期），`ParseSession` 查库前先命中黑名单 → 旧令牌立即 401。
 3. **可选强制 2FA**：`auth.require_2fa_admin=true` 时未绑定 TOTP 的管理员访问 `/admin/*` 403（`totp_guard.go`），能力缺失 503（fail-closed）。
 4. **worker 三类任务**：超时关单（`ListPendingBefore` + 审计）、每小时对账（`usage_hourly` vs `usage_logs`，1 元阈值只告警不改账）、分区维护（`REORGANIZE pmax` 补未来两月 + `DROP` 过期，幂等），`cache.Incr` 租约单实例。
-5. **网关同源托管前端**（`server.static_dir`）：SPA 回退、`/_nuxt/**` immutable、`/v1` 与 `/api` 优先、路径穿越/隐藏文件防线。
+5. **网关同源托管前端**：两种来源——`server.static_dir` 外部目录（可热替换）与 `//go:embed` 内嵌产物（默认）；SPA 回退、`/_nuxt/**` immutable、`/v1` 与 `/api` 优先、路径穿越/隐藏文件防线、HEAD/Range 支持。
 6. **内置 ACME**（`internal/app/tls.go`）：autocert、证书缓存 0700、:80 挑战与 301、端口占用降级 TLS-ALPN、失败即退出。
 7. **install.sh 前端产物**：`--web-src` / 离线包 / Release 下载（SHA256 校验）+ lite 写入 `auto_tls`/`static_dir`；unit 模板的 `[LITE_ONLY]` 能力行已就绪。
 8. **前端联调**：`useApi`（Bearer、401 单飞刷新重放、`X-Request-Id`、`ApiError`）、`useStepUp`+`UiStepUp`、16 个 console/admin 页面接真实契约；SEO 页面彻底静态化。
@@ -79,6 +83,7 @@ pnpm build (web/)                     ✅ 111 routes / 0 error
 10. **后台运营页**：提现审核、发票开具、卡密批次（明文一次性导出 .txt）、审计日志四页 + 侧边栏入口。
 9. **MySQL 与内存语义对齐**：`AddUsed` 负数夹 0、订单 `paid_at`/状态机、卡密/佣金/提现/发票终态不可回退。
 10. **验收脚本**：新增 `tests/e2e-commerce.ps1`、`tests/mysql-integration.ps1`（`-Docker` 或 `-Dsn`）、`dev.ps1 smoke`。
+11. **前后端不分离（本轮）**：新增 `internal/webui`（`//go:embed all:assets` 编入 Nuxt 产物）+ `scripts/web-embed.{ps1,sh}` 同步脚本 + `make web-embed` / `dev.ps1 embed`；`Server.mountStaticSite` 支持内嵌来源并保留 `static_dir` 覆盖与自动回退；`gatehub -version` 输出 `web_embedded=true|false`，`install.sh` 据此跳过 web 包下载并把 `static_dir` 置空；Docker/CI 增加产物同步步骤（`dockerignore` 瘦身上下文）。交付形态变为「一个可执行文件 + 一个端口」。
 
 ## 5. 关键约束（对所有后续改动）
 
@@ -110,5 +115,7 @@ pnpm build (web/)                     ✅ 111 routes / 0 error
 
 - **强制 2FA 上线顺序**：先让管理员各自绑定 TOTP（`/console/settings`），再打开 `auth.require_2fa_admin=true` 并重启；否则管理面立即 403。
 - **ACME**：`auto_tls_domain` 必须与访问域名完全一致，且 80/443 可达；证书缓存目录（默认 `<用户缓存目录>/gatehub/acme`）要备份，否则重建时重新申请可能触顶 Let's Encrypt 限额。
-- **静态站点发版**：替换 `static_dir` 下产物即可（`index.html` 是 no-cache，`/_nuxt/**` 带哈希 immutable），无需重启进程。
+- **静态站点发版**（两种形态任选）：
+  - 内嵌（默认）：`cd web && pnpm build` → `./scripts/web-embed.sh` → `make build-gateway` → `install.sh --upgrade`（换二进制即换站点，回滚同样原子）；
+  - 外部覆盖：把 `server.static_dir` 指向目录并替换其中产物即可（`index.html` 是 no-cache，`/_nuxt/**` 带哈希 immutable），无需重启进程；目录不可用时自动回退内嵌站点。
 - **对账告警**：worker 每小时输出 `usage_hourly` 与 `usage_logs` 差异，超过 1 元记 Error + 审计 `reconcile.usage_diff`，需值班跟进，不会自动改账。
