@@ -937,6 +937,10 @@ step_binary() {
     printf '   %s[dry-run] 下载/复制制品到 %s，逐个核对 SHA256SUMS，失败即中止%s\n' "${C_DIM}" "${STAGING_DIR}" "${C_RESET}"
     printf '   %s[dry-run] install -m 0755 %s/{gatehub,gatehub-worker,gatehubctl} -> %s/%s\n' \
       "${C_DIM}" "${STAGING_DIR}" "${BIN_DIR}" "${C_RESET}"
+    # 预演不落盘，但可以拿「已有的二进制 / GATEHUB_BIN_SRC」判定站点来源，避免摘要卡误导
+    if gateway_has_embedded_web "${GATEHUB_BIN_SRC:-${BIN_DIR}}/gatehub"; then
+      WEB_EMBEDDED=1
+    fi
     return 0
   fi
 

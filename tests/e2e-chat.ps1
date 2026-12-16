@@ -43,6 +43,21 @@ $p2 = Start-Process -FilePath $gw -ArgumentList "--config", $cfg `
 Write-Host "mock PID=$($p1.Id) gateway PID=$($p2.Id)"
 
 try {
+    # 假上游也可能被 Defender 首次扫描拖慢（进程起来了但还没 listen），
+    # 先等它自己可用，避免把「上游未就绪」误判成「渠道不可用」。
+    Step "等待假上游就绪"
+    $mockReady = $false
+    for ($i = 0; $i -lt $WaitSeconds; $i++) {
+        try { if ((Invoke-WebRequest "$MockUrl/v1/models" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { $mockReady = $true; break } } catch { }
+        if ($p1.HasExited) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    Assert-True $mockReady "假上游 $MockUrl 可用（PID=$($p1.Id)）"
+    if (-not $mockReady) {
+        if ($p1.HasExited) { throw "假上游进程已退出（exit=$($p1.ExitCode)），日志：$env:TEMP\gh-mock.err" }
+        throw "假上游 ${WaitSeconds}s 内未就绪：$MockUrl"
+    }
+
     Step "等待就绪"
     $ready = $false
     for ($i = 0; $i -lt $WaitSeconds; $i++) {
