@@ -15,7 +15,10 @@ export const BILLING_FORMULA = `cost = ceil(
   + completion_tokens        * price_output / 1000
   + reasoning_tokens         * price_reasoning / 1000
   + per_call
-) × group_ratio × model_ratio × time_ratio`
+) × group_ratio × model_ratio × time_ratio
+
+命中「渠道模型显式价」时：
+cost = ceil(同上求和)          # 不乘任何倍率`
 
 /** 计费规则要点（定价页 / 文档页复用；不含任何具体倍率数字，数字一律来自接口） */
 export const BILLING_RULES: { title: string; body: string }[] = [
@@ -26,6 +29,10 @@ export const BILLING_RULES: { title: string; body: string }[] = [
   {
     title: '分组倍率决定最终扣费',
     body: '同一模型不同分组价格不同，倍率与限速以「分组与倍率」表为准（该表由接口实时给出）。分组由后台人工调整，不自动升降级。',
+  },
+  {
+    title: '渠道显式价直接决定最终扣费（不乘倍率）',
+    body: '后台可以给「某渠道 × 某模型 × 单一分组」单独定价：请求命中该渠道时，最终扣费就是这条价格，分组倍率、模型倍率、时段倍率一律不再参与。未配置的渠道与模型仍走全局价 × 倍率，行为不变。',
   },
   {
     title: '预扣 + 结算，差额退还',

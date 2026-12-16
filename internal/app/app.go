@@ -16,6 +16,7 @@ import (
 	"github.com/gatehub/gatehub/internal/cache"
 	"github.com/gatehub/gatehub/internal/catalog"
 	"github.com/gatehub/gatehub/internal/config"
+	"github.com/gatehub/gatehub/internal/cpricing"
 	"github.com/gatehub/gatehub/internal/httpapi"
 	"github.com/gatehub/gatehub/internal/observability"
 	"github.com/gatehub/gatehub/internal/proxy"
@@ -136,17 +137,29 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 	a.Sink = usage.NewSink(cfg, a.Store, log)
 	a.Router = routing.NewRouter(cfg, a.Store, a.Cache, log)
 
+	// 渠道模型显式价（可选能力）：MySQL 与内存存储都提供 ChannelPrices()。
+	// 命中 (渠道, 模型, 分组) 时按该单价计费且不乘倍率；未命中回落全局价 × 倍率。
+	// 外面套 30s 进程内缓存，改价时由 Cached.Upsert/Delete 主动失效。
+	var channelPrices cpricing.Repo
+	if provider, ok := a.Store.(interface{ ChannelPrices() cpricing.Repo }); ok {
+		if repo := provider.ChannelPrices(); repo != nil {
+			channelPrices = cpricing.NewCached(repo, 30*time.Second)
+			log.Info("渠道模型显式价已启用（命中时不乘分组/模型倍率）")
+		}
+	}
+
 	psrv, err := proxy.New(proxy.Deps{
-		Cfg:     cfg,
-		Log:     log,
-		Store:   a.Store,
-		Cache:   a.Cache,
-		Limiter: a.Limiter,
-		Quota:   a.Quota,
-		Auth:    a.Auth,
-		Catalog: a.Catalog,
-		Sink:    a.Sink,
-		Router:  a.Router,
+		Cfg:           cfg,
+		Log:           log,
+		Store:         a.Store,
+		Cache:         a.Cache,
+		Limiter:       a.Limiter,
+		Quota:         a.Quota,
+		Auth:          a.Auth,
+		Catalog:       a.Catalog,
+		Sink:          a.Sink,
+		Router:        a.Router,
+		ChannelPrices: channelPrices,
 	})
 	if err != nil {
 		closeAll(closers)
@@ -163,6 +176,8 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 	}
 	// 构建版本对外展示（/api/v1/site），与 `gatehub -version` 同源
 	httpapi.SetBuildVersion(Version)
+	// 渠道定价：管理端写入与数据面读的是同一个（带缓存的）仓储实例
+	httpapi.SetChannelPrices(channelPrices)
 	a.Srv = httpapi.NewServer(httpapi.Deps{
 		Cfg:        cfg,
 		Log:        log,

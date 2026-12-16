@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/gatehub/gatehub/internal/config"
+	"github.com/gatehub/gatehub/internal/cpricing"
 	"github.com/gatehub/gatehub/internal/model"
 	"github.com/gatehub/gatehub/internal/store"
 )
@@ -56,6 +57,7 @@ type Store struct {
 
 	// 各表自增序列（模拟 AUTO_INCREMENT）。
 	seqUser, seqToken, seqChannel, seqAbility, seqModel, seqPricing uint64
+	seqChannelPrice                                                 uint64
 	seqUsage, seqHold, seqOrder, seqRedemption                      uint64
 	seqCommission, seqWithdrawal, seqInvoice, seqAudit              uint64
 
@@ -79,6 +81,10 @@ type Store struct {
 	// 唯一键为 (model_slug, group, effective_from)。
 	models  map[string]*model.ModelInfo
 	pricing map[uint64]*model.ModelPricing
+
+	// channelPrices 渠道模型显式价（渠道 × 模型 × 分组）；
+	// 唯一键 (channel_id, model_slug, group, effective_from)。
+	channelPrices map[uint64]*cpricing.Price
 
 	// usage_logs 追加式存储；hourly 为小时聚合表。
 	usage  []*model.UsageLog
@@ -106,20 +112,21 @@ type Store struct {
 	audits   []*model.AuditLog
 
 	// 各 Repo 句柄（构造后不变）。
-	usersRepo       *userRepo
-	tokensRepo      *tokenRepo
-	channelsRepo    *channelRepo
-	modelsRepo      *modelRepo
-	pricingRepo     *pricingRepo
-	usageRepo       *usageRepo
-	holdsRepo       *holdRepo
-	ordersRepo      *orderRepo
-	redemptionsRepo *redemptionRepo
-	commissionsRepo *commissionRepo
-	withdrawalsRepo *withdrawalRepo
-	invoicesRepo    *invoiceRepo
-	settingsRepo    *settingRepo
-	auditsRepo      *auditRepo
+	usersRepo        *userRepo
+	tokensRepo       *tokenRepo
+	channelsRepo     *channelRepo
+	modelsRepo       *modelRepo
+	pricingRepo      *pricingRepo
+	channelPriceRepo *channelPriceRepo
+	usageRepo        *usageRepo
+	holdsRepo        *holdRepo
+	ordersRepo       *orderRepo
+	redemptionsRepo  *redemptionRepo
+	commissionsRepo  *commissionRepo
+	withdrawalsRepo  *withdrawalRepo
+	invoicesRepo     *invoiceRepo
+	settingsRepo     *settingRepo
+	auditsRepo       *auditRepo
 }
 
 // 编译期断言：*Store 必须满足冻结的 store.Store 契约。
@@ -164,6 +171,8 @@ func newStore(cfg *config.Config) *Store {
 		models:  make(map[string]*model.ModelInfo),
 		pricing: make(map[uint64]*model.ModelPricing),
 
+		channelPrices: make(map[uint64]*cpricing.Price),
+
 		usage:  make([]*model.UsageLog, 0, 64),
 		hourly: make(map[hourlyKey]*model.UsageSummary),
 
@@ -189,6 +198,7 @@ func newStore(cfg *config.Config) *Store {
 	s.channelsRepo = &channelRepo{s: s}
 	s.modelsRepo = &modelRepo{s: s}
 	s.pricingRepo = &pricingRepo{s: s}
+	s.channelPriceRepo = &channelPriceRepo{s: s}
 	s.usageRepo = &usageRepo{s: s}
 	s.holdsRepo = &holdRepo{s: s}
 	s.ordersRepo = &orderRepo{s: s}

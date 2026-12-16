@@ -11,9 +11,17 @@
  *   POST   /admin/pricing                按 (model_slug, group, effective_from) 追加一条生效价
  *   DELETE /admin/pricing/{id}           → 204（后端列表不回显 id，故界面暂不提供行内删除）
  *
+ * 渠道模型显式价（本页第三块）：
+ *   GET    /admin/channel-prices         → { data: ChannelPrice[]（含 channel_name）, total }
+ *   POST   /admin/channel-prices         { channel_name, model_slug, group, price_input, price_output, ... }
+ *   DELETE /admin/channel-prices/{id}    → 204
+ *   语义：命中 (渠道, 模型, 分组) 时最终扣费 = 该单价，**不乘任何倍率**；未命中回落全局价 × 倍率。
+ *
  * 价格单位：price_* 均为「微元 / 1K tokens」；展示为「元 / 百万 tokens」= micro / 1000。
  */
 import type {
+  ApiChannel,
+  ApiChannelPrice,
   ApiListResponse,
   ApiModelInfo,
   ApiPricing,
@@ -292,6 +300,125 @@ async function removeModel(row: ApiModelInfo) {
   }
 }
 
+// ---------------------------------------------------------------- 渠道模型显式价
+
+const channels = ref<ApiChannel[]>([])
+const channelsLoading = ref(true)
+const channelPrices = ref<ApiChannelPrice[]>([])
+const channelPricesLoading = ref(true)
+const channelPricesError = ref('')
+const channelPriceSaving = ref(false)
+const channelPriceError = ref('')
+
+const cpForm = reactive({
+  channel_name: '',
+  model_slug: '',
+  group: 'default',
+  input: '',
+  output: '',
+  cache_read: '',
+})
+
+const channelOptions = computed(() => channels.value.map(c => ({ value: c.name, label: c.name })))
+const cpSelectedGroups = computed(
+  () => channels.value.find(c => c.name === cpForm.channel_name)?.groups ?? [],
+)
+/** 分组只能从该渠道已包含的分组里选（否则路由不到，价格永不命中） */
+const cpGroupOptions = computed(() =>
+  (cpSelectedGroups.value.length > 0 ? cpSelectedGroups.value : ['default']).map(g => ({ value: g, label: g })),
+)
+
+watch(() => cpForm.channel_name, () => {
+  cpForm.group = cpGroupOptions.value[0]?.value ?? 'default'
+})
+
+async function loadChannels() {
+  channelsLoading.value = true
+  try {
+    const payload = await api.get<ApiListResponse<ApiChannel>>('/admin/channels', { include_disabled: 1 })
+    channels.value = payload?.data ?? []
+  } catch {
+    channels.value = []
+  } finally {
+    channelsLoading.value = false
+  }
+}
+
+async function loadChannelPrices() {
+  channelPricesLoading.value = true
+  channelPricesError.value = ''
+  try {
+    const payload = await api.get<ApiListResponse<ApiChannelPrice>>('/admin/channel-prices')
+    channelPrices.value = payload?.data ?? []
+  } catch (error) {
+    channelPrices.value = []
+    channelPricesError.value = error instanceof Error ? error.message : '渠道价格加载失败'
+  } finally {
+    channelPricesLoading.value = false
+  }
+}
+
+/** 元 / 百万 tokens → 微元 / 1K tokens */
+function yuanPerMillionToMicro(raw: string): number {
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0) return -1
+  return Math.round(value * 1000)
+}
+
+async function addChannelPrice() {
+  channelPriceError.value = ''
+  if (!cpForm.channel_name) {
+    channelPriceError.value = '请选择渠道'
+    return
+  }
+  if (!cpForm.model_slug) {
+    channelPriceError.value = '请选择模型'
+    return
+  }
+  const input = yuanPerMillionToMicro(cpForm.input || '0')
+  const output = yuanPerMillionToMicro(cpForm.output || '0')
+  const cacheRead = cpForm.cache_read ? yuanPerMillionToMicro(cpForm.cache_read) : 0
+  if (input < 0 || output < 0 || cacheRead < 0) {
+    channelPriceError.value = '价格必须是非负数字（单位：元 / 百万 tokens）'
+    return
+  }
+  channelPriceSaving.value = true
+  try {
+    await api.post('/admin/channel-prices', {
+      channel_name: cpForm.channel_name,
+      model_slug: cpForm.model_slug,
+      group: cpForm.group,
+      price_input: input,
+      price_output: output,
+      price_cache_read: cacheRead,
+    })
+    toast.success('渠道价格已写入', `${cpForm.channel_name} × ${cpForm.model_slug} × ${cpForm.group}`)
+    cpForm.input = ''
+    cpForm.output = ''
+    cpForm.cache_read = ''
+    await loadChannelPrices()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '写入失败'
+    channelPriceError.value = message
+    toast.error('渠道价格写入失败', message)
+  } finally {
+    channelPriceSaving.value = false
+  }
+}
+
+async function removeChannelPrice(row: ApiChannelPrice) {
+  if (!window.confirm(`删除 ${row.channel_name} × ${row.model_slug} × ${row.group}？删除后该组合回落到全局价 × 倍率。`)) {
+    return
+  }
+  try {
+    await api.del(`/admin/channel-prices/${row.id}`)
+    toast.success('已删除渠道价格')
+    await loadChannelPrices()
+  } catch (error) {
+    toast.error('删除失败', error instanceof Error ? error.message : undefined)
+  }
+}
+
 /** 定价行内删除：后端需要 pricing id，但 ModelPricing.id 为 `json:"-"`，列表拿不到 id —— 保持骨架提示 */
 function pricingDeleteUnavailable() {
   toast.info('暂不支持删除历史价', '后端 /admin/pricing 列表未回显定价 id；改价请追加一条新价（旧价自动失效）')
@@ -300,6 +427,8 @@ function pricingDeleteUnavailable() {
 onMounted(() => {
   loadPricing()
   loadModels()
+  loadChannels()
+  loadChannelPrices()
 })
 </script>
 
@@ -366,6 +495,93 @@ onMounted(() => {
           <template #cell-actions>
             <div class="flex justify-end">
               <UiButton size="sm" variant="ghost" @click="pricingDeleteUnavailable">删除</UiButton>
+            </div>
+          </template>
+        </UiTable>
+      </div>
+    </section>
+
+    <!-- 渠道价格：渠道 × 模型 × 单一分组，命中后不乘倍率 -->
+    <section class="mt-6 border-t border-line pt-5">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold text-text">渠道价格（渠道 × 模型 × 分组）</h2>
+          <p class="mt-1 max-w-3xl text-[11px] leading-relaxed text-text-3">
+            一条价格只对一个分组生效。请求命中「该渠道 + 该模型 + 该分组」时，最终扣费就是这里的单价，
+            分组倍率 / 模型倍率 / 时段倍率一律不再参与；没有配置的组合仍然走上面的全局价 × 倍率。
+            同样的配置也可以在「渠道管理 → 编辑渠道」里完成。
+          </p>
+        </div>
+        <UiButton size="sm" variant="ghost" :loading="channelPricesLoading" @click="loadChannelPrices">
+          刷新渠道价
+        </UiButton>
+      </div>
+
+      <div
+        v-if="channelPricesError"
+        class="mt-3 border border-danger bg-danger-soft px-3 py-2 text-xs text-danger"
+      >
+        渠道价格：{{ channelPricesError }}
+      </div>
+
+      <div class="mt-3 grid gap-2 sm:grid-cols-3">
+        <UiSelect
+          v-model="cpForm.channel_name"
+          :options="channelOptions"
+          label="渠道"
+          :disabled="channelsLoading"
+        />
+        <UiSelect v-model="cpForm.model_slug" :options="modelOptions" label="模型" />
+        <UiSelect v-model="cpForm.group" :options="cpGroupOptions" label="分组（单一）" />
+        <UiInput v-model="cpForm.input" type="number" label="输入价（元 / 百万 tokens）" placeholder="4" />
+        <UiInput v-model="cpForm.output" type="number" label="输出价（元 / 百万 tokens）" placeholder="16" />
+        <UiInput v-model="cpForm.cache_read" type="number" label="缓存命中输入价（可选）" placeholder="留空按 0" />
+      </div>
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <span v-if="channelPriceError" class="text-[11px] text-danger">{{ channelPriceError }}</span>
+        <span v-else class="text-[11px] text-text-3">
+          分组只能选该渠道已包含的分组；写入后立即生效并记入审计日志。
+        </span>
+        <UiButton size="sm" :loading="channelPriceSaving" @click="addChannelPrice">写入渠道价</UiButton>
+      </div>
+
+      <div class="mt-3">
+        <UiTable
+          :columns="[
+            { key: 'channel_name', title: '渠道' },
+            { key: 'model_slug', title: '模型' },
+            { key: 'group', title: '分组' },
+            { key: 'price_input', title: '输入（元/百万）', numeric: true },
+            { key: 'price_output', title: '输出（元/百万）', numeric: true },
+            { key: 'price_cache_read', title: '缓存读', numeric: true, hideOnMobile: true },
+            { key: 'effective_from', title: '生效时间', hideOnMobile: true },
+            { key: 'actions', title: '操作', align: 'right' },
+          ]"
+          :rows="channelPrices as unknown as Record<string, unknown>[]"
+          :loading="channelPricesLoading"
+          empty-text="还没有渠道价：所有渠道都按全局价 × 倍率计费"
+          dense
+        >
+          <template #cell-channel_name="{ row }">
+            <span class="text-xs text-text">{{ row.channel_name || `#${row.channel_id}` }}</span>
+          </template>
+          <template #cell-model_slug="{ row }">
+            <code class="font-mono text-xs text-text">{{ row.model_slug }}</code>
+          </template>
+          <template #cell-group="{ row }">
+            <UiBadge tone="cyan">{{ row.group }}</UiBadge>
+          </template>
+          <template #cell-price_input="{ row }">{{ perMillion(Number(row.price_input)) }}</template>
+          <template #cell-price_output="{ row }">{{ perMillion(Number(row.price_output)) }}</template>
+          <template #cell-price_cache_read="{ row }">{{ perMillion(Number(row.price_cache_read)) }}</template>
+          <template #cell-effective_from="{ row }">
+            <span class="font-mono text-[11px]">{{ String(row.effective_from ?? '').slice(0, 19).replace('T', ' ') }}</span>
+          </template>
+          <template #cell-actions="{ row }">
+            <div class="flex justify-end">
+              <UiButton size="sm" variant="ghost" @click="removeChannelPrice(row as unknown as ApiChannelPrice)">
+                删除
+              </UiButton>
             </div>
           </template>
         </UiTable>

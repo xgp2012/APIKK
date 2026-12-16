@@ -37,6 +37,7 @@ import (
 	"github.com/gatehub/gatehub/internal/cache"
 	"github.com/gatehub/gatehub/internal/catalog"
 	"github.com/gatehub/gatehub/internal/config"
+	"github.com/gatehub/gatehub/internal/cpricing"
 	"github.com/gatehub/gatehub/internal/httpapi"
 	"github.com/gatehub/gatehub/internal/model"
 	"github.com/gatehub/gatehub/internal/observability"
@@ -71,6 +72,8 @@ const (
 	headerEstimated = "X-GateHub-Usage-Estimated"
 	headerRoute     = "X-GateHub-Route"
 	headerDegraded  = "X-GateHub-Degraded"
+	// headerPriceSource 本次计费用的定价来源：channel（渠道显式价，无倍率）| global（全局价 × 倍率）。
+	headerPriceSource = "X-GateHub-Price-Source"
 	// trailerCostFinal 流式响应结算后的实际费用（流式开始时无法预知，用 trailer 回填）。
 	trailerCostFinal = "X-GateHub-Cost-Final"
 
@@ -93,6 +96,10 @@ type Deps struct {
 	Catalog *catalog.Service
 	Sink    *usage.Sink
 	Router  *routing.Router
+	// ChannelPrices 渠道模型显式价（可选能力）。
+	// 命中 (channel, model, group) 时改用该单价，且**不乘任何倍率**；
+	// 未装配或未命中时回落到 Catalog 全局价 × 倍率，行为不变。
+	ChannelPrices cpricing.Repo
 }
 
 // Server 数据面服务器，实现 httpapi.DataPlane。
@@ -249,6 +256,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		maxOut = 4096
 	}
 	estimate := billing.EstimateMaxCost(pricing, promptTokens, maxOut, ratio, modelRatio)
+	// 渠道显式价可能高于全局价：预扣按「本模型本分组所有渠道价里的最高价」再算一次，
+	// 取两者的大值，避免结算时才发现预扣不足（结算差额由 quota.Settle 补扣）。
+	if s.ChannelPrices != nil {
+		if maxP, cpErr := s.ChannelPrices.MaxForGroupModel(r.Context(), slug, group, s.now()); cpErr == nil && maxP != nil {
+			if alt := billing.EstimateMaxCost(maxP.ToModelPricing(), promptTokens, maxOut, 1, 1); alt > estimate {
+				estimate = alt
+			}
+		}
+	}
 	estimate = billing.ApplySafetyMargin(estimate, s.Cfg.Billing.SafetyMargin)
 	if estimate < 1 {
 		estimate = 1 // 保证始终有一条 hold 记录可结算，避免零金额请求走异常分支
@@ -630,6 +646,20 @@ func (c *call) attempt(ch *model.Channel) outcome {
 	return c.jsonOutcome(ch, resp, adapter, upStart, out)
 }
 
+// priceFor 取本次请求真正用于计费的定价与倍率。
+//
+// 规则（product 决策：渠道价完全替代倍率）：
+//   - 命中 (channel, model, group) 的渠道显式价 → 用该单价，倍率恒为 1；
+//   - 未命中（或未装配渠道价仓储）→ 全局定价 × 分组倍率，行为与之前完全一致。
+func (c *call) priceFor(ch *model.Channel) (*model.ModelPricing, float64, float64, cpricing.Source) {
+	if ch != nil && c.server.ChannelPrices != nil {
+		if cp, err := c.server.ChannelPrices.Get(c.r.Context(), ch.ID, c.slug, c.group, c.server.now()); err == nil && cp != nil {
+			return cpricing.Resolve(c.pricing, cp, c.ratio, c.modelRatio)
+		}
+	}
+	return cpricing.Resolve(c.pricing, nil, c.ratio, c.modelRatio)
+}
+
 // jsonOutcome 非流式：解析 → 结算 → 回写。
 func (c *call) jsonOutcome(ch *model.Channel, resp *http.Response, adapter upstream.Adapter, upStart time.Time, out outcome) outcome {
 	s := c.server
@@ -658,7 +688,8 @@ func (c *call) jsonOutcome(ch *model.Channel, resp *http.Response, adapter upstr
 		out.estimated = true
 	}
 
-	cost := billing.Calc(c.pricing, usage, c.ratio, c.modelRatio)
+	chargePricing, chargeRatio, chargeModelRatio, priceSource := c.priceFor(ch)
+	cost := billing.Calc(chargePricing, usage, chargeRatio, chargeModelRatio)
 	actual, err := c.settle(cost)
 	if err != nil {
 		s.log.Warn("结算失败，按已预扣金额记账", "hold", c.reservation.HoldID, "err", err.Error())
@@ -678,6 +709,7 @@ func (c *call) jsonOutcome(ch *model.Channel, resp *http.Response, adapter upstr
 	h.Set(headerCost, strconv.FormatInt(cost, 10))
 	h.Set(headerEstimated, strconv.FormatBool(out.estimated))
 	h.Set(headerRoute, routeName)
+	h.Set(headerPriceSource, string(priceSource))
 
 	ct := canonical.ContentType
 	if ct == "" {
@@ -787,7 +819,8 @@ func (c *call) streamOutcome(ch *model.Channel, resp *http.Response, adapter ups
 		out.estimated = true
 	}
 
-	cost := billing.Calc(c.pricing, out.usage, c.ratio, c.modelRatio)
+	chargePricing, chargeRatio, chargeModelRatio, priceSource := c.priceFor(ch)
+	cost := billing.Calc(chargePricing, out.usage, chargeRatio, chargeModelRatio)
 	actual, err := c.settle(cost)
 	if err != nil {
 		s.log.Warn("流式结算失败，按预扣金额记账", "hold", c.reservation.HoldID, "err", err.Error())
@@ -798,6 +831,7 @@ func (c *call) streamOutcome(ch *model.Channel, resp *http.Response, adapter ups
 
 	// trailer 回填实际费用（流式头已发出，只能用 trailer）。
 	c.w.Header().Set(trailerCostFinal, strconv.FormatInt(cost, 10))
+	c.w.Header().Set(headerPriceSource, string(priceSource))
 	c.w.Header().Set(headerEstimated, strconv.FormatBool(out.estimated))
 	if flusher != nil {
 		flusher.Flush()

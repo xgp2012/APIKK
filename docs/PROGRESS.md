@@ -16,6 +16,7 @@
 | M3.5 前后端不分离 | ✅ | 前端产物 `//go:embed` 编进 gatehub（`-version` → `web_embedded=true`）；单二进制单端口即含站点，无需 web 目录 / Node 运行时 |
 | M3.6 视觉重构（黑白工业风） | ✅ | 设计 token 改为纯黑白 + 单一危险红；零圆角、零渐变、零柔光；首页改「规格牌 + 终端样例 + 工程图规格条」；重建 0 错误 |
 | M3.7 营销页真实数据 | ✅ | 新增公开 `GET /api/v1/site`（网关自身、取自目录/定价/分组设置）；首页与价格页不再有任何前端常量，加载中「—」、失败「实时数据不可用」；目录快照裁到真实 6 个模型 |
+| M3.8 渠道模型显式价 | ✅ | 新表 `channel_prices`（渠道 × 模型 × 单一分组）；命中后**不乘任何倍率**，未命中回落全局价 × 倍率；管理端 `/admin/channel-prices` + 渠道详情页 / 定价页两处入口；实机验证 317（渠道价）→ 删除后 368（全局价） |
 | M4 部署资产 | ✅（未真机执行） | install.sh（13 步幂等 + 前端产物获取）、systemd、Caddy/nginx、Docker、CI、runbook |
 | M5 稳定性/对账 | ✅ | worker：超时关单（1min）、每小时对账（1h）、usage_logs 分区维护（24h），cache 租约单实例 |
 | M6 多机线性度 | ⬜ | 需真实 MySQL/Redis 与压测环境 |
@@ -27,7 +28,7 @@
 go build ./...                        exit 0
 go vet ./...                          exit 0
 gofmt -l cmd internal tests           无输出
-go test ./... -count=1                19 个包全 ok
+go test ./... -count=1                20 个包全 ok（新增 internal/cpricing）
 tests/smoke.ps1                       ✅
 tests/e2e-chat.ps1                    ✅ 数据面
 tests/e2e-commerce.ps1                ✅ 商业化 + TOTP + 吊销 + 审计/导出
@@ -39,6 +40,7 @@ pnpm build (web/)                     ✅ 93 routes / 0 error（2m09s，产物 1
 pnpm lint (eslint)                    ✅ 0 error（22 条历史 prop-default warning，非本次引入）
 站点视觉回归                          ✅ 内嵌产物 `/`、`/pricing`、`/login`、`/console/tokens` 全 200；生产 CSS 含新 token（`--danger-soft` / `.stencil` / `.ruled-grid` / `bg-ink`）
 营销页真实数据                        ✅ `GET /api/v1/site` 公开返回 version=1.0.0 / models=6 / rows=24 / groups=4 / vendors=4；`go test ./internal/httpapi -run TestSiteSummary` 通过（改价后响应跟随变化）；首页与价格页产物中已无 `136 tokens`、`3 / 3`、`5 元`、幽灵模型与 `PRICING_UPDATED_AT`
+渠道模型显式价                        ✅ `go test ./internal/cpricing ./internal/proxy ./internal/httpapi`（Resolve 语义 / 端到端 130 vs 100 / 管理端 CRUD 与绑定校验）；实机：渠道价 900-3600 命中 → `X-GateHub-Price-Source=channel`、扣 317；删除后 → `global`、扣 368（= 全局价 1000-4000 + 缓存价 500 的精确值）；分组未绑定 → 400 并指出具体分组
 ```
 
 端到端实测数据：
@@ -75,6 +77,7 @@ pnpm lint (eslint)                    ✅ 0 error（22 条历史 prop-default wa
 | Worker | `cmd/worker` | — |
 | 前端 | `web/`（26 页面 + 16 ui 组件） | 构建通过（vue-tsc 24 既有类型告警，0 在新增页面） |
 | 前端设计系统（黑白工业风） | `web/app/assets/css/main.css`（唯一 token 真源） | `pnpm lint` 0 error；111 路由重建；内嵌站点实测 |
+| 渠道模型显式价 | `internal/cpricing` + `migrations/0003_channel_prices` + `/admin/channel-prices` | 4（Resolve/缓存/单位口径）+ 2（数据面端到端）+ 5（管理端 CRUD/绑定/越权） |
 
 ## 4. 本轮新增能力（相对上一里程碑）
 

@@ -15,11 +15,14 @@
  */
 import type {
   ApiChannel,
+  ApiChannelPrice,
   ApiListResponse,
+  ApiModelInfo,
   ChannelCreatedResponse,
   ChannelDetailResponse,
   ChannelTestResponse,
 } from '~/utils/api-types'
+import { formatYuanPerMillion } from '~/utils/catalog'
 
 definePageMeta({ layout: 'admin' })
 
@@ -68,6 +71,118 @@ const form = reactive({
 
 const testing = ref('')
 
+/**
+ * 渠道模型显式价（渠道 × 模型 × 单一分组）。
+ * 语义：命中后最终扣费 = 这里的单价，**不乘**分组/模型/时段倍率；
+ * 未配置的 (渠道, 模型) 仍走全局定价 × 倍率。
+ * 后端写入时会校验「该分组必须已在此渠道的 groups 里」，否则价格永远不会命中。
+ */
+const priceRows = ref<ApiChannelPrice[]>([])
+const priceLoading = ref(false)
+const priceError = ref('')
+const priceSaving = ref(false)
+const models = ref<ApiModelInfo[]>([])
+const editingGroups = ref<string[]>([])
+const priceForm = reactive({ model_slug: '', group: 'default', input: '', output: '', cache_read: '' })
+
+const modelOptions = computed(() =>
+  models.value.map(item => ({ value: item.slug, label: `${item.display_name || item.slug}（${item.slug}）` })),
+)
+const priceGroupOptions = computed(() => {
+  const groups = editingGroups.value.length > 0 ? editingGroups.value : ['default']
+  return groups.map(g => ({ value: g, label: g }))
+})
+/** 元 / 百万 tokens → 微元 / 1K tokens（1 元/百万 = 1000 微元/千） */
+function yuanPerMillionToMicro(raw: string): number {
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0) return -1
+  return Math.round(value * 1000)
+}
+
+async function loadModels() {
+  try {
+    const payload = await api.get<ApiListResponse<ApiModelInfo>>('/admin/models')
+    models.value = payload?.data ?? []
+  } catch {
+    models.value = []
+  }
+}
+
+async function loadPrices() {
+  if (!editingName.value) return
+  priceLoading.value = true
+  priceError.value = ''
+  try {
+    const payload = await api.get<ApiListResponse<ApiChannelPrice>>(
+      `/admin/channels/${encodeURIComponent(editingName.value)}/prices`,
+    )
+    priceRows.value = payload?.data ?? []
+  } catch (error) {
+    priceRows.value = []
+    priceError.value = error instanceof Error ? error.message : '渠道价格加载失败'
+  } finally {
+    priceLoading.value = false
+  }
+}
+
+function resetPriceForm() {
+  priceForm.model_slug = ''
+  priceForm.group = priceGroupOptions.value[0]?.value ?? 'default'
+  priceForm.input = ''
+  priceForm.output = ''
+  priceForm.cache_read = ''
+}
+
+async function addPrice() {
+  priceError.value = ''
+  if (!editingName.value) {
+    priceError.value = '请先保存渠道，再配置渠道价格'
+    return
+  }
+  if (!priceForm.model_slug) {
+    priceError.value = '请选择模型'
+    return
+  }
+  const input = yuanPerMillionToMicro(priceForm.input || '0')
+  const output = yuanPerMillionToMicro(priceForm.output || '0')
+  const cacheRead = priceForm.cache_read ? yuanPerMillionToMicro(priceForm.cache_read) : 0
+  if (input < 0 || output < 0 || cacheRead < 0) {
+    priceError.value = '价格必须是非负数字（单位：元 / 百万 tokens）'
+    return
+  }
+  priceSaving.value = true
+  try {
+    await api.post('/admin/channel-prices', {
+      channel_name: editingName.value,
+      model_slug: priceForm.model_slug,
+      group: priceForm.group,
+      price_input: input,
+      price_output: output,
+      price_cache_read: cacheRead,
+    })
+    toast.success('渠道价格已保存', `${priceForm.model_slug} × ${priceForm.group}`)
+    resetPriceForm()
+    await loadPrices()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '保存失败'
+    priceError.value = message
+    toast.error('渠道价格保存失败', message)
+  } finally {
+    priceSaving.value = false
+  }
+}
+
+async function removePrice(row: ApiChannelPrice) {
+  if (!window.confirm(`删除 ${row.model_slug} × ${row.group} 的渠道价？删除后该组合回落到全局价 × 倍率。`)) return
+  try {
+    await api.del(`/admin/channel-prices/${row.id}`)
+    toast.success('已删除渠道价')
+    await loadPrices()
+  } catch (error) {
+    toast.error('删除失败', error instanceof Error ? error.message : undefined)
+  }
+}
+
 function statusOf(status: number) {
   return CHANNEL_STATUS[status] ?? { label: `状态 ${status}`, tone: 'neutral' as const }
 }
@@ -102,6 +217,10 @@ function openCreate() {
   form.timeout_ms = '120000'
   form.proxy_url = ''
   form.models = ''
+  editingGroups.value = ['default']
+  priceRows.value = []
+  priceError.value = ''
+  resetPriceForm()
   dialogOpen.value = true
 }
 
@@ -114,6 +233,10 @@ async function openEdit(row: ApiChannel) {
   form.base_url = row.base_url
   form.api_key = ''
   form.groups = (row.groups ?? []).join(', ')
+  editingGroups.value = row.groups ?? []
+  priceRows.value = []
+  priceError.value = ''
+  resetPriceForm()
   form.priority = String(row.priority ?? 0)
   form.weight = String(row.weight ?? 1)
   form.max_conns = String(row.max_conns ?? 64)
@@ -133,6 +256,8 @@ async function openEdit(row: ApiChannel) {
   } finally {
     detailLoading.value = false
   }
+  // 渠道价格单独拉取（详情接口不含价格；价格按渠道名称定位）
+  await loadPrices()
 }
 
 function buildPayload() {
@@ -241,7 +366,9 @@ async function remove(row: ApiChannel) {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await Promise.all([load(), loadModels()])
+})
 </script>
 
 <template>
@@ -363,6 +490,93 @@ onMounted(load)
         />
         <p v-if="formError" class="text-xs text-danger sm:col-span-2">{{ formError }}</p>
       </div>
+
+      <!-- 渠道价格：渠道 × 模型 × 单一分组，命中后不乘任何倍率 -->
+      <section v-if="editingName" class="mt-5 border-t border-line pt-4">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 class="text-[13px] font-semibold text-text">渠道价格（按分组单独定价）</h3>
+          <span class="font-mono text-[11px] text-text-3">命中后不乘倍率</span>
+        </div>
+        <p class="mt-1.5 text-[11px] leading-relaxed text-text-2">
+          给「本渠道 × 某模型 × 某一个分组」写一条单价（单位：元 / 百万 tokens）。请求命中这条组合时，
+          最终扣费就是这条价格，分组倍率、模型倍率、时段倍率一律不再参与；未配置的模型仍按全局价 × 倍率。
+          分组只能从本渠道已包含的分组里选——否则请求路由不到该渠道，价格永远不会命中。
+        </p>
+
+        <div
+          v-if="priceError"
+          class="mt-2 border border-danger bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger"
+        >
+          {{ priceError }}
+        </div>
+
+        <div class="mt-3 grid gap-2 sm:grid-cols-2">
+          <UiSelect v-model="priceForm.model_slug" :options="modelOptions" label="模型" />
+          <UiSelect v-model="priceForm.group" :options="priceGroupOptions" label="分组（单一）" />
+          <UiInput v-model="priceForm.input" type="number" label="输入价（元 / 百万 tokens）" placeholder="4" />
+          <UiInput v-model="priceForm.output" type="number" label="输出价（元 / 百万 tokens）" placeholder="16" />
+          <UiInput
+            v-model="priceForm.cache_read"
+            type="number"
+            label="缓存命中输入价（可选）"
+            placeholder="留空按 0"
+            class="sm:col-span-2"
+          />
+        </div>
+        <div class="mt-2 flex items-center justify-between gap-2">
+          <span class="text-[11px] text-text-3">
+            保存后立即生效（数据面有 30 秒进程内缓存，写入会计入审计日志）。
+          </span>
+          <UiButton size="sm" :loading="priceSaving" @click="addPrice">写入价格</UiButton>
+        </div>
+
+        <div class="mt-3 overflow-x-auto">
+          <table class="w-full border-collapse text-left text-[11px]">
+            <thead>
+              <tr class="border-b border-line text-text-3">
+                <th class="py-1.5 pr-2 font-medium">模型</th>
+                <th class="py-1.5 pr-2 font-medium">分组</th>
+                <th class="py-1.5 pr-2 text-right font-medium">输入</th>
+                <th class="py-1.5 pr-2 text-right font-medium">输出</th>
+                <th class="py-1.5 pr-2 text-right font-medium">缓存读</th>
+                <th class="py-1.5 pr-2 font-medium">生效时间（UTC）</th>
+                <th class="py-1.5 text-right font-medium">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="priceLoading">
+                <td colspan="7" class="py-3 text-text-3">正在读取渠道价格…</td>
+              </tr>
+              <tr v-else-if="priceRows.length === 0">
+                <td colspan="7" class="py-3 text-text-3">
+                  还没有渠道价格：本渠道的全部模型都按全局价 × 倍率计费。
+                </td>
+              </tr>
+              <template v-else>
+                <tr v-for="row in priceRows" :key="row.id" class="border-b border-line/60">
+                  <td class="py-1.5 pr-2 font-mono text-text">{{ row.model_slug }}</td>
+                  <td class="py-1.5 pr-2 text-text-2">{{ row.group }}</td>
+                  <td class="py-1.5 pr-2 text-right font-mono text-text-2">
+                    {{ formatYuanPerMillion(row.price_input) }}
+                  </td>
+                  <td class="py-1.5 pr-2 text-right font-mono text-text-2">
+                    {{ formatYuanPerMillion(row.price_output) }}
+                  </td>
+                  <td class="py-1.5 pr-2 text-right font-mono text-text-3">
+                    {{ formatYuanPerMillion(row.price_cache_read) }}
+                  </td>
+                  <td class="py-1.5 pr-2 font-mono text-text-3">
+                    {{ row.effective_from.slice(0, 19).replace('T', ' ') }}
+                  </td>
+                  <td class="py-1.5 text-right">
+                    <UiButton size="sm" variant="ghost" @click="removePrice(row)">删除</UiButton>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
       <template #footer="{ close }">
         <UiButton size="sm" variant="ghost" @click="close">取消</UiButton>
         <UiButton size="sm" :loading="saving" @click="submit">保存</UiButton>

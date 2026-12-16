@@ -136,6 +136,13 @@ func (s *Server) mountControlPlane() http.Handler {
 			r.Patch("/admin/pricing", s.handleAdminUpsertPricing)
 			r.Delete("/admin/pricing/{id}", s.handleAdminDeletePricing)
 
+			// 渠道模型显式价（渠道 × 模型 × 分组，命中后不乘倍率）
+			r.Get("/admin/channel-prices", s.handleAdminListChannelPrices)
+			r.Post("/admin/channel-prices", s.handleAdminUpsertChannelPrice)
+			r.Patch("/admin/channel-prices", s.handleAdminUpsertChannelPrice)
+			r.Delete("/admin/channel-prices/{id}", s.handleAdminDeleteChannelPrice)
+			r.Get("/admin/channels/{id}/prices", s.handleAdminListChannelPricesOfChannel)
+
 			// 订单（补单 / 退款；退款额外 step-up）
 			r.Get("/admin/orders", s.handleAdminListOrders)
 			r.Post("/admin/orders/{no}/credit", s.handleAdminCreditOrder)

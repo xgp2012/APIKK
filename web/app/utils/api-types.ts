@@ -384,6 +384,27 @@ export interface ApiPricing {
   effective_from: string
 }
 
+/**
+ * 渠道模型显式价（渠道 × 模型 × 单一分组）。
+ * 命中时最终扣费 = 这里的单价，**不乘** group / model / time 倍率；
+ * 未命中回落全局定价 × 倍率。
+ */
+export interface ApiChannelPrice {
+  id: number
+  channel_id: number
+  model_slug: string
+  group: string
+  mode: string
+  price_input: number
+  price_output: number
+  price_cache_read: number
+  price_cache_write: number
+  price_reasoning: number
+  price_per_call: number
+  tiers: PricingTier[] | null
+  effective_from: string
+}
+
 /** GET /admin/stats */
 export interface AdminStatsResponse {
   today_usage: UsageSummary

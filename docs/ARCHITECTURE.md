@@ -72,6 +72,25 @@ Client
 - 预扣：`预估输入 + max_tokens 输出` 计价 × 倍率 × (1 + safety_margin)。
 - 结算差额可为负（超支补扣），但 `quota.Settle` 保证不会让用户余额被超扣到负无穷——超支部分按实际用量补扣，余额可为负但不产生额外费用。
 
+### 4.1 渠道模型显式价（`channel_prices`，完全替代倍率）
+
+同一份目录价 + 分组倍率无法表达「A 渠道的 gpt-4o-mini 只卖给 vip，且一口价 X」。因此新增一张
+`channel_prices` 表与 `internal/cpricing` 包：
+
+| 项 | 规则 |
+|---|---|
+| 粒度 | 一行 = `(channel_id, model_slug, group_name)`；一个 (渠道, 模型) 可以在多个分组各有一行，但每行只对一个分组生效 |
+| 计价 | 命中该行时 `cost = ceil(Σ(price × tokens)/1000 + per_call)`，**不乘** `group_ratio` / `model_ratio` / `time_ratio`（`cpricing.Resolve` 把三个倍率强制置 1） |
+| 回落 | 未命中（或渠道未配置）→ `model_pricing` 全局价 × 倍率，行为与之前完全一致 |
+| 生效 | 改价只追加新的 `effective_from`，历史价位保留；数据面取 `effective_from <= now` 的最新一条 |
+| 预扣 | 取「该模型该分组下所有渠道价里的最高价」与全局价估算的大值，避免渠道价更高时预扣不足 |
+| 路由 | **不改变路由**：价格行只影响计价。写入时强制校验「该分组必须已在该渠道的 `group_names` 里」，否则这条价格永远命中不到 → 直接 400，避免死数据 |
+| 缓存 | 进程内 30s 缓存（`cpricing.NewCached`），`Upsert`/`Delete` 主动失效，改价下一次请求即生效 |
+| 可观测 | 响应头 `X-GateHub-Price-Source: channel\|global`，一眼看出这单按哪套价扣的 |
+
+入口：`GET|POST|PATCH /api/v1/admin/channel-prices`、`DELETE /api/v1/admin/channel-prices/{id}`、
+`GET /api/v1/admin/channels/{idOrName}/prices`；前端在「渠道管理 → 编辑渠道」与「模型与定价 → 渠道价格」两处。
+
 ## 5. 控制面
 
 - 会话：JWT（15min）+ 刷新令牌（7d，轮换，重放即全端下线）。
