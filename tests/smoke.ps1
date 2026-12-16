@@ -52,6 +52,34 @@ try {
     $m = Invoke-WebRequest -Uri "$BaseUrl/metrics" -UseBasicParsing
     Assert-True ($m.Content -match "gatehub_http_requests_total") "metrics 暴露自定义指标"
 
+    # 单二进制 / 前后端不分离：站点由网关同源托管（内嵌产物或 static_dir 外部目录），
+    # 且静态通配路由不得抢走 /api 与 /v1。
+    Write-Step "站点托管（内嵌 / 外部目录）"
+    $verLine = (& $exe -version) -join " "
+    Assert-True ($verLine -match "web_embedded=(true|false)") "-version 报告 web_embedded（$verLine）"
+    $site = $null
+    try {
+        $site = Invoke-WebRequest -Uri "$BaseUrl/" -Headers @{ Accept = "text/html" } -UseBasicParsing -TimeoutSec 5
+    } catch { }
+    if ($site) {
+        Assert-True ($site.StatusCode -eq 200) "GET / 200"
+        Assert-True ($site.Content -match '<title>') "首页含 <title>（真站点，不是占位页）"
+        Assert-True (($site.Headers['X-Content-Type-Options'] -join ',') -match 'nosniff') "首页带 X-Content-Type-Options: nosniff"
+        Assert-True (($site.Headers['Cache-Control'] -join ',') -match 'no-cache') "首页 no-cache（发版即时生效）"
+        $deep = Invoke-WebRequest -Uri "$BaseUrl/console/tokens" -Headers @{ Accept = "text/html" } -UseBasicParsing -TimeoutSec 5
+        Assert-True ($deep.StatusCode -eq 200) "深链 /console/tokens 200（SPA 回退）"
+        Assert-True ($deep.Content -match '__NUXT__|id="__nuxt"') "深链返回 Nuxt 壳"
+        $assetMiss = 0
+        try { $null = Invoke-WebRequest -Uri "$BaseUrl/missing-asset.js" -UseBasicParsing -TimeoutSec 5 } catch {
+            $assetMiss = $_.Exception.Response.StatusCode.value__
+        }
+        Assert-True ($assetMiss -eq 404) "缺失静态资源 404（资源请求不回退成 HTML）"
+    } else {
+        Write-Host "  ⚠ 未挂载站点（纯 API 形态），跳过站点断言" -ForegroundColor Yellow
+    }
+    $cp = Invoke-WebRequest -Uri "$BaseUrl/api/v1/health" -UseBasicParsing -TimeoutSec 5
+    Assert-True (($cp.Headers['Content-Type'] -join ',') -match 'json') "/api/v1/health 仍返回 JSON（静态路由未劫持 API）"
+
     Write-Step "注册 / 登录"
     $suffix = Get-Random -Minimum 1000 -Maximum 9999
     $regBody = @{ username = "smoke$suffix"; password = "Smoke@12345"; email = "smoke$suffix@test.local" } | ConvertTo-Json
