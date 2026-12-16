@@ -79,6 +79,25 @@ Client
 - 审计：管理端写操作 append-only；审计写失败则拒绝操作（fail-closed）。
 - 对象级鉴权：令牌/订单/发票/用量一律强制 `user_id = principal.User.ID`。
 
+### 5.1 公开只读接口 `GET /api/v1/site`
+
+营销页（首页 / 价格页 / 模型页）上出现的每个数字都来自这里，**前端不保留任何价格、倍率、版本常量**：
+
+| 字段 | 来源 |
+|---|---|
+| `version` / `runtime_mode` / `config_version` | 构建版本（`-ldflags -X main.version`，经 `httpapi.SetBuildVersion` 注入）与运行配置 |
+| `models[]`（`slug/name/vendor/context_len/tagline/price_input/price_output`） | `ModelRepo.List(publicOnly=true)` + `PricingRepo` default 分组最新生效价；缺价一律 `null` |
+| `vendors[]` | 目录按 provider 聚合（`openai/anthropic/gemini/openai_compatible…`） |
+| `groups[]`（`name/display_name/ratio/rpm_limit`） | `usergroup:*` 设置——与鉴权、计费读的是同一份数据 |
+| `pricing.rows` / `pricing.groups` / `pricing.updated_at` | 定价表实际行数、出现过的分组、最新 `effective_from` |
+| `pricing.lowest_output` | 有正输出价的公开模型里的最小值（输出为 0 的向量模型不参与，避免「0 元起」） |
+
+约定：
+- 无鉴权、只读、`Cache-Control: public, max-age=60`；
+- 前端加载中显示「—」，请求失败显示「实时数据不可用」并提供重试，**不回落到任何缓存或默认数字**；
+- 空存储时返回空数组与 `null`（`TestSiteSummaryWithoutDataHasNoFabricatedNumbers` 断言不会编造数字）；
+- 改价后下一次请求即反映新价格（`TestSiteSummaryReflectsStore` 通过改价 + 重新请求验证）。
+
 ## 6. 部署形态与切换
 
 | 形态 | 切换动作 |

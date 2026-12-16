@@ -30,6 +30,9 @@ func (s *Server) mountControlPlane() http.Handler {
 		r.Get("/health", s.handleCPHealth)
 		r.Get("/version", s.handleCPVersion)
 
+		// ---- 站点事实（公开只读：营销页每个数字都来自这里，前端不做兜底）----
+		r.Get("/site", s.handleSiteSummary)
+
 		// ---- 公开组：注册 / 登录 / 刷新 / 登出 / 支付回调 ----
 		r.Post("/auth/register", s.handleRegister)
 		r.Post("/auth/login", s.handleLogin)

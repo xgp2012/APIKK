@@ -58,6 +58,9 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// 让装配层与 /api/v1/site 拿到同一个构建版本号
+	app.Version = version
+
 	a, err := app.New(ctx, cfg, log)
 	if err != nil {
 		return err

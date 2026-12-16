@@ -14,7 +14,8 @@
 | M2.5 安全加固 | ✅ | TOTP（RFC6238）+ 可选强制 2FA、jti 黑名单即时吊销、step-up 六类敏感操作 |
 | M3 前端 | ✅ | Nuxt 4：111 路由预渲染 0 错误；控制台/后台（含提现/发票/卡密/审计四页）已接真实 API |
 | M3.5 前后端不分离 | ✅ | 前端产物 `//go:embed` 编进 gatehub（`-version` → `web_embedded=true`）；单二进制单端口即含站点，无需 web 目录 / Node 运行时 |
-| M3.6 视觉重构（黑白工业风） | ✅ | 设计 token 改为纯黑白 + 单一危险红；零圆角、零渐变、零柔光；首页改「规格牌 + 终端样例 + 工程图规格条」；111 路由重建 0 错误 |
+| M3.6 视觉重构（黑白工业风） | ✅ | 设计 token 改为纯黑白 + 单一危险红；零圆角、零渐变、零柔光；首页改「规格牌 + 终端样例 + 工程图规格条」；重建 0 错误 |
+| M3.7 营销页真实数据 | ✅ | 新增公开 `GET /api/v1/site`（网关自身、取自目录/定价/分组设置）；首页与价格页不再有任何前端常量，加载中「—」、失败「实时数据不可用」；目录快照裁到真实 6 个模型 |
 | M4 部署资产 | ✅（未真机执行） | install.sh（13 步幂等 + 前端产物获取）、systemd、Caddy/nginx、Docker、CI、runbook |
 | M5 稳定性/对账 | ✅ | worker：超时关单（1min）、每小时对账（1h）、usage_logs 分区维护（24h），cache 租约单实例 |
 | M6 多机线性度 | ⬜ | 需真实 MySQL/Redis 与压测环境 |
@@ -34,9 +35,10 @@ tests/e2e-commerce.ps1                ✅ 商业化 + TOTP + 吊销 + 审计/导
 bash -n deploy/{install,uninstall}.sh ✅   scripts/e2e-install.sh ✅   scripts/web-embed.sh ✅
 install.sh --dry-run（WSL debian13）    ✅ 13/13 步跑通；内嵌/非内嵌两种二进制的摘要与 static_dir 对账均正确
 YAML（config×2 / compose / ci / openapi） ✅ 全部可解析
-pnpm build (web/)                     ✅ 111 routes / 0 error（3m54s，产物 13.0 MB）
+pnpm build (web/)                     ✅ 93 routes / 0 error（2m09s，产物 13.87 MB，39 个 prerender HTML，6 个真实模型页）
 pnpm lint (eslint)                    ✅ 0 error（22 条历史 prop-default warning，非本次引入）
 站点视觉回归                          ✅ 内嵌产物 `/`、`/pricing`、`/login`、`/console/tokens` 全 200；生产 CSS 含新 token（`--danger-soft` / `.stencil` / `.ruled-grid` / `bg-ink`）
+营销页真实数据                        ✅ `GET /api/v1/site` 公开返回 version=1.0.0 / models=6 / rows=24 / groups=4 / vendors=4；`go test ./internal/httpapi -run TestSiteSummary` 通过（改价后响应跟随变化）；首页与价格页产物中已无 `136 tokens`、`3 / 3`、`5 元`、幽灵模型与 `PRICING_UPDATED_AT`
 ```
 
 端到端实测数据：

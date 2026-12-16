@@ -62,11 +62,13 @@ export function modelFaq(model: CatalogModel): FaqItem[] {
   return [
     {
       q: `调用 ${model.name} 怎么收费？`,
-      a: `${model.name} 输入 ${(model.priceInput * 1000) / 1_000_000} 元/百万 tokens、输出 ${(model.priceOutput * 1000) / 1_000_000} 元/百万 tokens（default 分组）。实际扣费 = 单价 × 分组倍率，vip 0.85、svip 0.75。`,
+      a: `${model.name} 输入 ${(model.priceInput * 1000) / 1_000_000} 元/百万 tokens、输出 ${(model.priceOutput * 1000) / 1_000_000} 元/百万 tokens（default 分组）。实际扣费 = 单价 × 分组倍率，各分组倍率见价格页。`,
     },
     {
       q: `${model.name} 的上下文与最大输出是多少？`,
-      a: `上下文窗口 ${ctx} tokens，单次最大输出 ${model.maxOutput} tokens。超出上下文会被上游拒绝，建议在客户端做截断或分段。`,
+      a: model.maxOutput > 0
+        ? `上下文窗口 ${ctx} tokens，单次最大输出 ${model.maxOutput} tokens。超出上下文会被上游拒绝，建议在客户端做截断或分段。`
+        : `上下文窗口 ${ctx} tokens。这是向量模型，只按输入 token 计费，不产生输出 token，因此没有「最大输出」概念。`,
     },
     {
       q: `可以用 OpenAI SDK 直接调用 ${model.name} 吗？`,
@@ -131,19 +133,18 @@ export function modelProductLd(model: CatalogModel, siteUrl: string) {
       priceCurrency: 'CNY',
       lowPrice: low.toFixed(2),
       highPrice: high.toFixed(2),
-      offerCount: 4,
+      offerCount: 1,
       availability: 'https://schema.org/InStock',
+      // 只输出 default 分组的真实单价区间；其他分组倍率属运行时数据，不在此编造。
       offers: [
-        { '@type': 'Offer', name: 'default 分组', price: low.toFixed(2), priceCurrency: 'CNY' },
-        { '@type': 'Offer', name: 'vip 分组（0.85）', price: (low * 0.85).toFixed(2), priceCurrency: 'CNY' },
-        { '@type': 'Offer', name: 'svip 分组（0.75）', price: (low * 0.75).toFixed(2), priceCurrency: 'CNY' },
+        { '@type': 'Offer', name: 'default 分组（元 / 百万 tokens）', price: low.toFixed(2), priceCurrency: 'CNY' },
       ],
     },
   }
 }
 
 /** 首页 SoftwareApplication 结构化数据 */
-export function softwareAppLd(siteUrl: string, lowest: number) {
+export function softwareAppLd(siteUrl: string, lowest: number | null) {
   return {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
@@ -153,11 +154,16 @@ export function softwareAppLd(siteUrl: string, lowest: number) {
     url: siteUrl,
     description:
       'OpenAI 兼容的多模型 AI API 网关，统一令牌与按量计费，支持流式输出、渠道容错与用量看板。',
-    offers: {
-      '@type': 'Offer',
-      price: lowest.toFixed(2),
-      priceCurrency: 'CNY',
-      description: '按量计费，起步价（元 / 百万 tokens）',
-    },
+    // 价格来自 /api/v1/site；拿不到就不输出 offers，绝不写入占位价。
+    ...(lowest === null
+      ? {}
+      : {
+          offers: {
+            '@type': 'Offer',
+            price: lowest.toFixed(2),
+            priceCurrency: 'CNY',
+            description: '按量计费，起步价（元 / 百万 tokens）',
+          },
+        }),
   }
 }

@@ -23,20 +23,31 @@ const related = relatedModels(slug, 3)
 const faq = modelFaq(current)
 const samples = modelCodeSamples(current, siteUrl)
 const contextLabel = formatContext(current.contextWindow)
-const outLimit = formatContext(current.maxOutput)
+const outLimit = current.maxOutput > 0 ? formatContext(current.maxOutput) : '—'
 
-/** 分组价格行：四档分组下的输入/输出价 */
-const priceRows = computed(() =>
-  GROUP_RATIOS.map(group => ({
-    id: group.name,
-    group: group.name,
-    ratio: `×${group.ratio.toFixed(2)}`,
-    input: formatAmount(groupedPrice(current.priceInput, group.name)),
-    output: formatAmount(groupedPrice(current.priceOutput, group.name)),
-    cacheRead: current.priceCacheRead ? formatAmount(groupedPrice(current.priceCacheRead, group.name)) : '—',
-    note: group.note,
-  })),
-)
+// 分组倍率、单价与更新时间一律取网关实时数据（GET /api/v1/site）；
+// 目录快照只负责预渲染骨架，不用来编造价格。
+const { facts, ready: factsReady, loading: factsLoading, failed: factsFailed, load: reloadFacts } = useSiteFacts()
+const liveModel = computed(() => facts.value?.models.find(m => m.slug === slug) ?? null)
+const updatedAt = computed(() => {
+  const iso = facts.value?.pricing.updated_at
+  return iso ? iso.slice(0, 10) : null
+})
+
+/** 分组价格行：真实分组 × 该模型的真实单价 */
+const priceRows = computed(() => {
+  const baseIn = liveModel.value?.price_input ?? null
+  const baseOut = liveModel.value?.price_output ?? null
+  return (facts.value?.groups ?? []).map(g => ({
+    id: g.name,
+    group: g.name,
+    ratio: `×${g.ratio.toFixed(2)}`,
+    input: baseIn === null ? '—' : formatAmount(yuanPerMillion(baseIn) * g.ratio),
+    output: baseOut === null ? '—' : formatAmount(yuanPerMillion(baseOut) * g.ratio),
+    cacheRead: '—',
+    note: g.display_name,
+  }))
+})
 
 useSeoMeta({
   title: `${current.name} API 价格与接入 - GateHub`,
@@ -126,9 +137,19 @@ const tabs = [
               <h2 class="text-md font-semibold text-text">价格表（按分组）</h2>
               <p class="mt-1 text-xs text-text-3">
                 单位为「元 / 百万 tokens」。为便于横向对比，输出价统一按每百万 tokens 计。
-                <span class="tabular-nums">价格更新时间：{{ PRICING_UPDATED_AT }}</span>
+                <span class="tabular-nums">价格更新时间：{{ updatedAt ?? '—' }}</span>
               </p>
-              <div class="mt-3">
+              <div v-if="factsFailed" class="mt-3 border border-danger p-3">
+                <p class="stencil text-danger">实时价格不可用</p>
+                <p class="mt-1 text-xs leading-relaxed text-text-2">
+                  分组倍率与单价来自 <code class="font-mono text-text">GET /api/v1/site</code>，本次请求失败；此处不展示缓存价格。
+                </p>
+                <UiButton class="mt-2" size="sm" variant="outline" @click="reloadFacts(true)">重试</UiButton>
+              </div>
+              <div v-else-if="factsLoading" class="mt-3 space-y-2">
+                <div v-for="i in 4" :key="i" class="skeleton-block h-10" />
+              </div>
+              <div v-else-if="factsReady" class="mt-3">
                 <UiTable
                   :columns="[
                     { key: 'group', title: '分组' },
@@ -150,6 +171,7 @@ const tabs = [
                   </template>
                 </UiTable>
               </div>
+              <p v-else class="mt-3 text-sm text-text-3">—</p>
 
               <h2 class="mt-8 text-md font-semibold text-text">适用场景</h2>
               <ul class="mt-2 grid gap-1.5 text-sm leading-relaxed text-text-2 sm:grid-cols-2">

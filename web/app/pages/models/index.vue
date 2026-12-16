@@ -10,6 +10,13 @@ const siteUrl = String(config.public.siteUrl)
 const { models } = useCatalog()
 const route = useRoute()
 
+// 价格更新时间属运行时数据（GET /api/v1/site），拿不到显示「—」
+const { facts } = useSiteFacts()
+const updatedAt = computed(() => {
+  const iso = facts.value?.pricing.updated_at
+  return iso ? iso.slice(0, 10) : null
+})
+
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const vendor = ref('all')
 const capability = ref('all')
@@ -64,7 +71,7 @@ function reset() {
 
 useSeoMeta({
   title: '模型目录 · GateHub 支持的大模型与价格',
-  description: `GateHub 当前提供 ${CATALOG.length} 个模型：GPT-4o、Claude 3.7 Sonnet、Gemini 2.5 Pro、DeepSeek、通义千问、GLM-4、Moonshot、豆包等，全部 OpenAI 兼容，价格与上下文长度一页对比。`,
+  description: `GateHub 当前提供 ${CATALOG.length} 个公开模型（${CATALOG.map(m => m.name).join('、')}），全部 OpenAI 兼容，价格与上下文长度一页对比。`,
   ogTitle: 'GateHub 模型目录',
   ogDescription: '多厂商模型的价格、上下文与能力标签对比。',
   ogType: 'website',
@@ -100,8 +107,8 @@ useHead({
       <h1 class="mt-3 text-2xl font-semibold tracking-tight text-text">模型目录</h1>
       <p class="mt-2 text-sm leading-relaxed text-text-2">
         全部模型共用一把令牌与同一个 <code class="font-mono text-xs text-text">/v1</code> 入口。
-        价格单位为「元 / 百万 tokens（default 分组）」。
-        <span class="tabular-nums">价格更新时间：{{ PRICING_UPDATED_AT }}</span>
+        价格单位为「元 / 百万 tokens（default 分组）」，更新时间取自网关。
+        <span class="tabular-nums">价格更新时间：{{ updatedAt ?? '—' }}</span>
       </p>
     </header>
 

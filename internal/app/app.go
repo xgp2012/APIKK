@@ -49,6 +49,10 @@ type App struct {
 	EphemeralKeys []string
 }
 
+// Version 构建版本号，由 cmd/gateway 在启动时用 -ldflags 注入的 main.version 覆盖。
+// 用途：`gatehub -version` 与 `/api/v1/site` 展示同一版本号。
+var Version = "dev"
+
 // New 装配依赖。失败时关闭已创建的资源。
 func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error) {
 	a := &App{Cfg: cfg, Log: log}
@@ -157,6 +161,8 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 	} else if strings.TrimSpace(cfg.Server.StaticDir) == "" {
 		log.Info("未内嵌前端产物：当前为纯 API 形态（可用 scripts/web-embed.ps1 同步产物后重建）")
 	}
+	// 构建版本对外展示（/api/v1/site），与 `gatehub -version` 同源
+	httpapi.SetBuildVersion(Version)
 	a.Srv = httpapi.NewServer(httpapi.Deps{
 		Cfg:        cfg,
 		Log:        log,

@@ -1,4 +1,3 @@
-import { PRICING_UPDATED_AT } from '../../app/utils/catalog'
 import { LEGAL_SLUGS } from '../../app/utils/legal'
 
 /**
@@ -6,11 +5,11 @@ import { LEGAL_SLUGS } from '../../app/utils/legal'
  *
  * 与 sitemap-models.xml 分片，便于在后台单独观察收录情况；
  * 两者都会被 robots.txt 的 Sitemap 指令声明。
+ * 不输出 lastmod：价格更新时间是运行时数据（GET /api/v1/site），不在此编造。
  */
 export default defineEventHandler((event) => {
   const config = useRuntimeConfig(event)
   const siteUrl = String(config.public.siteUrl).replace(/\/$/, '')
-  const lastmod = PRICING_UPDATED_AT
 
   const esc = (value: string) =>
     value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -38,7 +37,6 @@ ${entries
   .map(
     item => `  <url>
     <loc>${esc(item.loc)}</loc>
-    <lastmod>${lastmod}</lastmod>
     <changefreq>${item.changefreq}</changefreq>
     <priority>${item.priority}</priority>
   </url>`,

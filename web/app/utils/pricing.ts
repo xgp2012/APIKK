@@ -3,8 +3,10 @@
  *
  * 后端口径：cost = ceil(Σ(price_i * tokens_i) / 1000 + per_call) × group_ratio × model_ratio × time_ratio
  * 前端只负责展示：微元 → 元（保留 4 位小数，向上取整由后端完成）
+ *
+ * 注意：这里**不提供**任何模型价格或分组倍率的常量。
+ * 首页与价格页的单价、倍率、更新时间统一来自 `GET /api/v1/site`（见 useSiteFacts）。
  */
-import { GROUP_RATIOS, type CatalogModel } from './catalog'
 
 /** 计费公式原文（页面直接展示，避免文案与后端漂移） */
 export const BILLING_FORMULA = `cost = ceil(
@@ -15,7 +17,7 @@ export const BILLING_FORMULA = `cost = ceil(
   + per_call
 ) × group_ratio × model_ratio × time_ratio`
 
-/** 计费规则要点（定价页 / 文档页复用） */
+/** 计费规则要点（定价页 / 文档页复用；不含任何具体倍率数字，数字一律来自接口） */
 export const BILLING_RULES: { title: string; body: string }[] = [
   {
     title: '单向计费，输入输出分开定价',
@@ -23,7 +25,7 @@ export const BILLING_RULES: { title: string; body: string }[] = [
   },
   {
     title: '分组倍率决定最终扣费',
-    body: '同一模型不同分组价格不同：default 1.00、vip 0.85、svip 0.75、free 1.00（free 另有 3 rpm 限速与首日 5 元体验额度）。分组由后台人工调整，不自动升降级。',
+    body: '同一模型不同分组价格不同，倍率与限速以「分组与倍率」表为准（该表由接口实时给出）。分组由后台人工调整，不自动升降级。',
   },
   {
     title: '预扣 + 结算，差额退还',
@@ -39,36 +41,13 @@ export const BILLING_RULES: { title: string; body: string }[] = [
   },
 ]
 
-/** 取某模型的某分组倍率 */
-export function ratioOf(group: string): number {
-  return GROUP_RATIOS.find(g => g.name === group)?.ratio ?? 1
-}
-
 /** 微元 / 1K → 元 / 1M（展示值） */
 export function yuanPerMillion(micro: number): number {
   return (micro * 1000) / 1_000_000
-}
-
-/** 按分组倍率折算后的展示价（元 / 1M） */
-export function groupedPrice(micro: number, group: string): number {
-  return yuanPerMillion(micro) * ratioOf(group)
 }
 
 /** 金额格式化：整数不带小数，其余保留 2 位 */
 export function formatAmount(value: number): string {
   if (!Number.isFinite(value)) return '—'
   return value % 1 === 0 ? String(value) : value.toFixed(2)
-}
-
-/** 价格速览行：默认分组下的三列价 */
-export function priceRow(model: CatalogModel, group = 'default') {
-  return {
-    slug: model.slug,
-    name: model.name,
-    vendor: model.vendor,
-    input: groupedPrice(model.priceInput, group),
-    output: groupedPrice(model.priceOutput, group),
-    cacheRead: groupedPrice(model.priceCacheRead, group),
-    context: model.contextWindow,
-  }
 }

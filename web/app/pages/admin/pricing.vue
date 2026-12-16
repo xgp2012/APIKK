@@ -32,8 +32,6 @@ const MODE_OPTIONS = [
   { value: 'tiered', label: '阶梯（tiered）' },
 ]
 
-const groupOptions = GROUP_RATIOS.map(g => ({ value: g.name, label: `${g.name}（×${g.ratio}）` }))
-
 /* ---------------------------------------------------------------- 定价 */
 
 const pricing = ref<ApiPricing[]>([])
@@ -42,6 +40,19 @@ const pricingError = ref('')
 const pricingDialogOpen = ref(false)
 const pricingSaving = ref(false)
 const pricingFormError = ref('')
+
+// 分组下拉：真实分组（/api/v1/site）+ 定价表里已出现过的分组，避免写死倍率
+const { facts } = useSiteFacts()
+const groupOptions = computed(() => {
+  const names = new Set<string>((facts.value?.groups ?? []).map(g => g.name))
+  for (const p of pricing.value) names.add(p.group)
+  return Array.from(names)
+    .sort()
+    .map((name) => {
+      const ratio = facts.value?.groups.find(g => g.name === name)?.ratio
+      return { value: name, label: ratio === undefined ? name : `${name}（×${ratio}）` }
+    })
+})
 
 const pricingForm = reactive({
   model_slug: '',

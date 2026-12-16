@@ -4,14 +4,44 @@
  *
  * 版式：规格牌（全宽墨条）→ 主张 + 终端样例 → 规格条（四格工程图）
  *       → 核心能力（整块分格面板）→ 模型覆盖 → 价格速览 → FAQ → CTA
- * 结构化数据：SoftwareApplication + WebSite + Organization + FAQPage（plan 13.2）
+ *
+ * 数据纪律（硬约束）：
+ * - 页面上每个数字都来自 `GET /api/v1/site`（网关自身、取自目录与定价表）；
+ * - 加载中显示「—」，失败显示「实时数据不可用」并允许重试；
+ * - 本文件不得出现任何写死的价格、模型数、倍率、版本或「赠额」类承诺。
  */
 const config = useRuntimeConfig()
 const siteUrl = String(config.public.siteUrl)
-const { models } = await useCatalog()
+const { facts, ready, loading, failed, load } = useSiteFacts()
 
-const preview = computed(() => models.value.slice(0, 6))
-const lowest = computed(() => lowestOutputPrice())
+const preview = computed(() => (facts.value?.models ?? []).slice(0, 6))
+const lowest = computed(() => facts.value?.pricing.lowest_output ?? null)
+const lowestYuan = computed(() =>
+  lowest.value ? yuanPerMillion(lowest.value.micro_per_1k) : null,
+)
+
+/** 供应商行：真实目录聚合（如 OpenAI×3 Anthropic×1 …） */
+const vendorsLine = computed(() =>
+  (facts.value?.vendors ?? []).map(v => `${v.label}×${v.count}`).join(' · '),
+)
+
+/** 示例模型：取价格最低的那个真实模型，避免写死 slug */
+const sampleModel = computed(() => facts.value?.models[0]?.slug ?? '…')
+
+/** 分组倍率区间 */
+const ratioRange = computed(() => {
+  const ratios = (facts.value?.groups ?? []).map(g => g.ratio)
+  if (ratios.length === 0) return null
+  const min = Math.min(...ratios)
+  const max = Math.max(...ratios)
+  return `${min.toFixed(2)} – ${max.toFixed(2)}`
+})
+
+/** 价格更新时间（只取日期部分） */
+const updatedAt = computed(() => {
+  const iso = facts.value?.pricing.updated_at
+  return iso ? iso.slice(0, 10) : null
+})
 
 const valueProps = [
   {
@@ -28,13 +58,32 @@ const valueProps = [
   },
 ]
 
-/** 规格条：只放可验证的事实，不放形容词 */
-const specs = computed(() => [
-  { label: '模型', value: String(models.value.length), unit: '个在线' },
-  { label: '最低输出价', value: formatYuanPerMillion(lowest.value), unit: '元 / 百万 tokens' },
-  { label: '计费粒度', value: '1', unit: '微元 = 0.000001 元' },
-  { label: '流式', value: 'SSE', unit: '逐块下发，不攒批' },
-])
+/** 规格条：四格全部是接口返回的真实数字，缺数据就是「—」 */
+const specs = computed(() => {
+  const f = facts.value
+  return [
+    {
+      label: '在售模型',
+      value: f ? String(f.model_count) : '—',
+      unit: '个公开模型',
+    },
+    {
+      label: '最低输出价',
+      value: f && lowest.value ? formatYuanPerMillion(lowest.value.micro_per_1k) : '—',
+      unit: lowest.value ? `元 / 百万 · ${lowest.value.slug}` : '元 / 百万 tokens',
+    },
+    {
+      label: '计费粒度',
+      value: f ? '1' : '—',
+      unit: f ? `微元 = ${(1 / f.micro_per_yuan).toFixed(6)} 元` : '微元',
+    },
+    {
+      label: '计费分组',
+      value: f ? String(f.groups.length) : '—',
+      unit: ratioRange.value ? `个 · 倍率 ${ratioRange.value}` : '个',
+    },
+  ]
+})
 
 const faq = HOME_FAQ
 
@@ -51,10 +100,8 @@ useSeoMeta({
 
 useHead({
   link: [{ rel: 'canonical', href: `${siteUrl}/` }],
-  script: [
-    jsonLdScript(
-      softwareAppLd(siteUrl, lowest.value),
-    ),
+  script: computed(() => [
+    jsonLdScript(softwareAppLd(siteUrl, lowestYuan.value)),
     jsonLdScript(faqPageLd(faq)),
     jsonLdScript(breadcrumbLd([{ name: '首页', url: `${siteUrl}/` }])),
     jsonLdScript({
@@ -68,7 +115,7 @@ useHead({
         'query-input': 'required name=search_term_string',
       },
     }),
-  ],
+  ]),
 })
 </script>
 
@@ -79,8 +126,11 @@ useHead({
       <div class="bg-ink text-paper">
         <div class="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2">
           <span class="stencil">GateHub / 多模型 API 网关</span>
-          <span class="stencil text-paper/50">OpenAI · Anthropic · Gemini · 国内模型</span>
-          <span class="stencil ml-auto text-paper/50">v1.0 · 单二进制部署</span>
+          <span class="stencil text-paper/60">{{ ready ? vendorsLine : '—' }}</span>
+          <span class="stencil ml-auto text-paper/60">
+            <template v-if="ready">v{{ facts?.version }} · {{ facts?.runtime_mode }}</template>
+            <template v-else>—</template>
+          </span>
         </div>
       </div>
 
@@ -95,12 +145,12 @@ useHead({
             接口。改一行 baseURL 就能跑，账单、限流、重试、用量都在一处。
           </p>
           <div class="mt-7 flex flex-wrap items-center gap-2.5">
-            <UiButton to="/register" size="lg">免费注册 · 领 5 元额度</UiButton>
+            <UiButton to="/register" size="lg">免费注册 · 创建令牌</UiButton>
             <UiButton to="/docs/quickstart" size="lg" variant="outline">查看快速开始</UiButton>
           </div>
         </div>
 
-        <!-- 终端面板：真实请求形态，黑底铭牌 -->
+        <!-- 终端面板：真实接口形态，模型 slug 取自实时目录 -->
         <div class="border border-ink bg-[#0a0a0a]">
           <div class="flex items-center justify-between gap-3 border-b border-white/15 px-3 py-2">
             <span class="stencil text-white/50">请求</span>
@@ -115,13 +165,15 @@ client = OpenAI(
 )
 
 resp = client.chat.completions.create(
-    model=<span class="text-white">"gpt-4o-mini"</span>,
+    model=<span class="text-white">"{{ sampleModel }}"</span>,
     messages=[{"role": "user", "content": "hi"}],
 )</code></pre>
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/15 px-3 py-2">
-            <span class="stencil text-white">200 OK</span>
-            <span class="stencil text-white/50">x-gatehub-channel: openai-primary</span>
-            <span class="stencil ml-auto text-white/50">usage: 136 tokens</span>
+            <span class="stencil text-white/50">GET /v1/models</span>
+            <span class="stencil ml-auto text-white/50">
+              <template v-if="ready">{{ facts?.model_count }} 个公开模型</template>
+              <template v-else>—</template>
+            </span>
           </div>
         </div>
       </div>
@@ -149,7 +201,6 @@ resp = client.chat.completions.create(
             不改变模型能力，只把「怎么调、怎么算钱、怎么兜底」这三件事做扎实。
           </p>
         </div>
-        <span class="stencil text-text-3">3 / 3 已实现</span>
       </div>
 
       <div class="ruled-grid mt-6 md:grid-cols-3">
@@ -167,13 +218,36 @@ resp = client.chat.completions.create(
         <div>
           <h2 class="text-xl font-semibold text-text">模型覆盖</h2>
           <p class="mt-1.5 text-sm text-text-2">
-            共 {{ models.length }} 个模型，价格均以「元 / 百万 tokens（default 分组）」展示。
+            <template v-if="ready">
+              共 {{ facts?.model_count }} 个公开模型，价格取自 default 分组的当前生效定价。
+            </template>
+            <template v-else>模型与价格来自网关实时数据。</template>
           </p>
         </div>
         <UiButton to="/models" size="sm" variant="outline">查看全部</UiButton>
       </div>
 
-      <div class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <!-- 失败：不展示任何缓存或默认数字 -->
+      <div
+        v-if="failed"
+        class="mt-6 flex flex-col gap-3 border border-danger p-4 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div>
+          <p class="stencil text-danger">实时数据不可用</p>
+          <p class="mt-1.5 text-sm leading-relaxed text-text-2">
+            页面数字来自
+            <code class="font-mono text-xs text-text">GET /api/v1/site</code>，本次请求失败。为避免误导，此处不展示任何缓存值或默认值。
+          </p>
+        </div>
+        <UiButton size="sm" variant="outline" @click="load(true)">重试</UiButton>
+      </div>
+
+      <!-- 加载中：灰块占位，不含数字 -->
+      <div v-else-if="loading" class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div v-for="i in 6" :key="i" class="skeleton-block h-[124px]" />
+      </div>
+
+      <div v-else-if="ready" class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <NuxtLink
           v-for="model in preview"
           :key="model.slug"
@@ -185,18 +259,26 @@ resp = client.chat.completions.create(
               <p class="truncate text-sm font-medium text-text">{{ model.name }}</p>
               <p class="mt-0.5 text-xs text-text-3">{{ model.vendor }}</p>
             </div>
-            <UiBadge tone="neutral">{{ formatContext(model.contextWindow) }}</UiBadge>
+            <span class="shrink-0 font-mono text-[11px] tabular-nums text-text-3">
+              {{ model.context_len ? formatContext(model.context_len) : '—' }}
+            </span>
           </div>
           <p class="mt-2 line-clamp-2 text-xs leading-relaxed text-text-2">{{ model.tagline }}</p>
           <p class="mt-3 flex items-baseline gap-1 text-xs text-text-3">
             输入
-            <span class="font-mono tabular-nums text-text">{{ formatYuanPerMillion(model.priceInput) }}</span>
+            <span class="font-mono tabular-nums text-text">
+              {{ model.price_input === null ? '—' : formatYuanPerMillion(model.price_input) }}
+            </span>
             / 输出
-            <span class="font-mono tabular-nums text-text">{{ formatYuanPerMillion(model.priceOutput) }}</span>
+            <span class="font-mono tabular-nums text-text">
+              {{ model.price_output === null ? '—' : formatYuanPerMillion(model.price_output) }}
+            </span>
             元
           </p>
         </NuxtLink>
       </div>
+
+      <p v-else class="mt-6 text-sm text-text-3">—</p>
     </section>
 
     <!-- 价格速览 -->
@@ -204,16 +286,30 @@ resp = client.chat.completions.create(
       <div class="flex items-end justify-between gap-4">
         <div>
           <h2 class="text-xl font-semibold text-text">价格速览</h2>
-          <p class="mt-1.5 text-sm text-text-2">
-            分组倍率：default 1.00 / vip 0.85 / svip 0.75 / free 1.00（3 rpm）。
-            <span class="tabular-nums">价格更新时间：{{ PRICING_UPDATED_AT }}</span>
+          <p class="mt-1.5 text-sm leading-relaxed text-text-2">
+            <template v-if="ready">
+              分组倍率：
+              <span class="font-mono tabular-nums text-text">
+                {{ facts?.groups.map(g => `${g.name} ${g.ratio.toFixed(2)}`).join(' / ') }}
+              </span>
+              ；价格更新时间：
+              <span class="font-mono tabular-nums text-text">{{ updatedAt ?? '—' }}</span>
+            </template>
+            <template v-else>分组倍率与价格更新时间来自网关实时数据。</template>
           </p>
         </div>
         <UiButton to="/pricing" size="sm" variant="outline">完整价格表</UiButton>
       </div>
 
       <div class="mt-6">
+        <div v-if="failed" class="border border-border-soft px-4 py-6 text-sm text-text-2">
+          实时价格不可用（<code class="font-mono text-xs text-text">GET /api/v1/site</code> 请求失败），不展示任何缓存价格。
+        </div>
+        <div v-else-if="loading" class="space-y-2">
+          <div v-for="i in 5" :key="i" class="skeleton-block h-10" />
+        </div>
         <UiTable
+          v-else-if="ready"
           :columns="[
             { key: 'name', title: '模型' },
             { key: 'vendor', title: '厂商', hideOnMobile: true },
@@ -221,7 +317,14 @@ resp = client.chat.completions.create(
             { key: 'input', title: '输入（元/百万）', numeric: true },
             { key: 'output', title: '输出（元/百万）', numeric: true },
           ]"
-          :rows="models.map(m => ({ id: m.slug, name: m.name, vendor: m.vendor, context: formatContext(m.contextWindow), input: formatYuanPerMillion(m.priceInput), output: formatYuanPerMillion(m.priceOutput) }))"
+          :rows="(facts?.models ?? []).map(m => ({
+            id: m.slug,
+            name: m.name,
+            vendor: m.vendor,
+            context: m.context_len ? formatContext(m.context_len) : '—',
+            input: m.price_input === null ? '—' : formatYuanPerMillion(m.price_input),
+            output: m.price_output === null ? '—' : formatYuanPerMillion(m.price_output),
+          }))"
         >
           <template #cell-name="{ row }">
             <NuxtLink :to="`/models/${row.id}`" class="font-medium text-text underline decoration-border-soft underline-offset-4 hover:decoration-solid">
@@ -229,6 +332,7 @@ resp = client.chat.completions.create(
             </NuxtLink>
           </template>
         </UiTable>
+        <p v-else class="text-sm text-text-3">—</p>
       </div>
     </section>
 
@@ -255,7 +359,7 @@ resp = client.chat.completions.create(
           <p class="stencil text-text-3">接入 / 五分钟</p>
           <h2 class="mt-2 text-xl font-semibold text-text">五分钟接入，按量付费</h2>
           <p class="mt-2 max-w-lg text-sm leading-relaxed text-text-2">
-            注册即得首日 5 元体验额度，无需绑定支付方式。超量后再充值，未使用额度支持退款。
+            注册后即可创建 API 令牌，按实际用量结算，无最低消费与月费。充值为预付余额，余额与用量在控制台可查。
           </p>
         </div>
         <div class="flex shrink-0 flex-wrap items-center gap-2.5">
