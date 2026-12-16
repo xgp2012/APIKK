@@ -343,7 +343,7 @@ onMounted(async () => {
                   class="h-9 rounded-[var(--radius)] border px-3 text-sm transition-colors duration-150"
                   :class="
                     mode === option.value
-                      ? 'border-primary bg-primary-soft font-medium text-primary'
+                      ? 'border-ink bg-ink font-medium text-paper'
                       : 'border-border text-text-2 hover:bg-surface-2'
                   "
                   @click="setMode(option.value as 'light' | 'dark' | 'system')"

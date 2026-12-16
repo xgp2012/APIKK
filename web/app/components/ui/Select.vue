@@ -59,7 +59,7 @@ const heightClass = computed(() => {
       @update:model-value="(value) => emit('update:modelValue', String(value))"
     >
       <SelectTrigger
-        class="inline-flex w-full items-center justify-between gap-2 rounded-[var(--radius)] border border-border bg-surface px-3 text-left text-text transition-colors duration-150 hover:border-border-strong focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15 disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-text-3"
+        class="inline-flex w-full items-center justify-between gap-2 rounded-[var(--radius)] border border-border bg-surface px-3 text-left text-text transition-colors duration-150 hover:bg-surface-2 disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-text-3"
         :class="heightClass"
         :aria-label="label ?? placeholder"
       >
@@ -78,7 +78,7 @@ const heightClass = computed(() => {
         <SelectContent
           position="popper"
           :side-offset="4"
-          class="anim-pop-in z-[95] max-h-64 min-w-[var(--reka-select-trigger-width)] overflow-hidden rounded-[var(--radius)] border border-border bg-surface p-1"
+          class="anim-pop-in z-[95] max-h-64 min-w-[var(--reka-select-trigger-width)] overflow-hidden rounded-[var(--radius)] border-2 border-ink bg-surface p-1"
           style="box-shadow: var(--shadow-overlay)"
         >
           <SelectViewport>

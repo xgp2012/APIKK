@@ -50,11 +50,13 @@ const sizeClass = computed(() => {
 const variantClass = computed(() => {
   switch (props.variant) {
     case 'outline':
-      return 'border border-border-strong bg-surface text-text hover:bg-surface-2 hover:border-border-strong'
+      // 次级：只有 1px 墨框，悬停整块反相
+      return 'border border-ink bg-transparent text-text hover:bg-ink hover:text-paper'
     case 'ghost':
       return 'text-text-2 hover:bg-surface-2 hover:text-text'
     default:
-      return 'bg-primary text-white hover:bg-primary-hover'
+      // 主行动：实心墨块，悬停反相成纸底墨字
+      return 'border border-ink bg-primary text-paper hover:bg-paper hover:text-text'
   }
 })
 
@@ -70,7 +72,7 @@ const isDisabled = computed(() => props.disabled || props.loading)
     :disabled="to || href ? undefined : isDisabled"
     :aria-disabled="isDisabled || undefined"
     :aria-busy="loading || undefined"
-    class="inline-flex select-none items-center justify-center rounded-[var(--radius)] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50"
+    class="inline-flex select-none items-center justify-center rounded-[var(--radius)] font-medium transition-colors duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-40"
     :class="[sizeClass, variantClass, block ? 'w-full' : '', iconOnly ? 'aspect-square px-0' : '']"
   >
     <span

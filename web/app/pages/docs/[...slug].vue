@@ -75,7 +75,7 @@ useHead({
             class="rounded-[var(--radius-sm)] px-2.5 py-1.5 transition-colors duration-150"
             :class="
               activePath === item.to
-                ? 'bg-primary-soft text-primary'
+                ? 'bg-ink text-paper'
                 : 'text-text-2 hover:bg-surface-2 hover:text-text'
             "
             :aria-current="activePath === item.to ? 'page' : undefined"

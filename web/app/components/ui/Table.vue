@@ -62,7 +62,7 @@ function keyOf(row: Record<string, unknown>, index: number): string {
               v-for="column in columns"
               :key="column.key"
               scope="col"
-              class="border-b border-border px-3 py-2 text-xs font-medium text-text-3"
+              class="border-b border-border px-3 py-2 text-[11px] font-medium tracking-wide text-text-2"
               :class="[alignClass(column), column.hideOnMobile ? 'hidden md:table-cell' : '']"
               :style="column.width ? { width: column.width } : undefined"
             >
@@ -84,7 +84,7 @@ function keyOf(row: Record<string, unknown>, index: number): string {
           <tr
             v-for="(row, index) in loading ? [] : rows"
             :key="keyOf(row, index)"
-            class="border-b border-border transition-colors duration-150 last:border-0 hover:bg-surface-2"
+            class="border-b border-border-soft transition-colors duration-150 last:border-0 hover:bg-surface-2"
           >
             <td
               v-for="column in columns"

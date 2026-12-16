@@ -70,7 +70,7 @@ function goto(next: number) {
           class="inline-flex size-8 items-center justify-center rounded-[var(--radius-sm)] border text-xs tabular-nums transition-colors"
           :class="
             item === page
-              ? 'border-primary bg-primary-soft font-medium text-primary'
+              ? 'border-ink bg-ink font-medium text-paper'
               : 'border-border text-text-2 hover:bg-surface-2'
           "
           :aria-current="item === page ? 'page' : undefined"

@@ -67,45 +67,51 @@ useSeoMeta({
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-md flex-col px-4 py-16">
-    <div class="text-center">
-      <span class="mx-auto flex size-9 items-center justify-center rounded-[var(--radius)] bg-primary text-md font-bold text-white">G</span>
-      <h1 class="mt-4 text-xl font-semibold tracking-tight text-text">登录 GateHub</h1>
-      <p class="mt-1.5 text-sm text-text-2">管理令牌、额度与用量明细。</p>
-    </div>
-
-    <form class="mt-8 space-y-4" novalidate @submit.prevent="onSubmit">
-      <UiInput
-        v-model="account"
-        type="text"
-        label="邮箱或用户名"
-        placeholder="you@example.com / 你的用户名"
-        autocomplete="username"
-        size="md"
-        required
-      />
-      <UiInput
-        v-model="password"
-        type="password"
-        label="密码"
-        placeholder="至少 8 位"
-        autocomplete="current-password"
-        size="md"
-        :error="errorText"
-        required
-      />
-
-      <div class="flex items-center justify-between text-xs">
-        <NuxtLink to="/register" class="text-text-2 hover:text-text">还没有账号？注册</NuxtLink>
-        <span class="text-text-3">忘记密码请联系支持并附注册邮箱</span>
+  <div class="mx-auto w-full max-w-md px-4 py-16">
+    <div class="border border-ink">
+      <div class="flex items-center justify-between border-b border-ink bg-ink px-4 py-2">
+        <span class="stencil text-paper">GateHub / 登录</span>
+        <span class="stencil text-paper/60">Auth</span>
       </div>
 
-      <UiButton type="submit" size="lg" block :loading="submitting" :disabled="!canSubmit">
-        登录
-      </UiButton>
-    </form>
+      <div class="p-6">
+        <h1 class="text-xl font-semibold tracking-tight text-text">登录</h1>
+        <p class="mt-1 text-sm text-text-2">管理令牌、额度与用量明细。</p>
 
-    <p class="mt-6 text-center text-[11px] leading-relaxed text-text-3">
+        <form class="mt-6 space-y-4" novalidate @submit.prevent="onSubmit">
+          <UiInput
+            v-model="account"
+            type="text"
+            label="邮箱或用户名"
+            placeholder="you@example.com / 你的用户名"
+            autocomplete="username"
+            size="md"
+            required
+          />
+          <UiInput
+            v-model="password"
+            type="password"
+            label="密码"
+            placeholder="至少 8 位"
+            autocomplete="current-password"
+            size="md"
+            :error="errorText"
+            required
+          />
+
+          <UiButton type="submit" size="lg" block :loading="submitting" :disabled="!canSubmit">
+            登录
+          </UiButton>
+        </form>
+
+        <div class="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border-soft pt-3 text-xs">
+          <NuxtLink to="/register" class="text-text-2 hover:text-text">还没有账号？注册</NuxtLink>
+          <span class="text-text-3">忘记密码请联系支持</span>
+        </div>
+      </div>
+    </div>
+
+    <p class="mt-4 text-[11px] leading-relaxed text-text-3">
       登录即表示同意
       <NuxtLink to="/legal/terms" class="underline underline-offset-2 hover:text-text-2">服务条款</NuxtLink>
       与

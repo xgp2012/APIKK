@@ -47,15 +47,15 @@ const widthClass = computed(() => {
 <template>
   <DialogRoot v-model:open="openModel">
     <DialogPortal>
-      <DialogOverlay class="anim-fade-in fixed inset-0 z-[90] bg-black/40" />
+      <DialogOverlay class="anim-fade-in fixed inset-0 z-[90] bg-black/60" />
       <DialogContent
-        class="anim-pop-in fixed left-1/2 top-1/2 z-[91] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-[var(--radius-lg)] border border-border bg-surface p-5 focus:outline-none"
+        class="anim-pop-in fixed left-1/2 top-1/2 z-[91] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-[var(--radius-lg)] border-2 border-ink bg-surface p-5 focus:outline-none"
         :class="widthClass"
         style="box-shadow: var(--shadow-overlay)"
         @pointer-down-outside="dismissible ? (openModel = false) : undefined"
         @escape-key-down="dismissible ? (openModel = false) : undefined"
       >
-        <div class="flex items-start justify-between gap-3">
+        <div class="flex items-start justify-between gap-3 border-b border-border-soft pb-3">
           <div class="min-w-0">
             <DialogTitle v-if="title" class="text-md font-semibold text-text">{{ title }}</DialogTitle>
             <DialogDescription v-if="description" class="mt-1 text-xs leading-relaxed text-text-2">

@@ -189,7 +189,7 @@ onMounted(async () => {
               class="h-10 rounded-[var(--radius)] border text-sm tabular-nums transition-colors duration-150"
               :class="
                 !customAmount && amount === preset
-                  ? 'border-primary bg-primary-soft font-medium text-primary'
+                  ? 'border-ink bg-ink font-medium text-paper'
                   : 'border-border text-text-2 hover:border-border-strong hover:bg-surface-2'
               "
               @click="customAmount = ''; amount = preset"

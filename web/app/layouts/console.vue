@@ -46,9 +46,9 @@ onMounted(() => {
     >
       <div class="flex h-14 items-center justify-between border-b border-border px-4">
         <NuxtLink to="/" class="flex items-center gap-2">
-          <span class="flex size-6 items-center justify-center rounded-[var(--radius-sm)] bg-primary text-[13px] font-bold text-white">G</span>
-          <span class="text-sm font-semibold text-text">GateHub</span>
-          <UiBadge tone="primary">控制台</UiBadge>
+          <span class="flex size-6 items-center justify-center rounded-[var(--radius-sm)] bg-ink text-[13px] font-bold text-paper">G</span>
+          <span class="text-sm font-semibold tracking-tight text-text">GateHub</span>
+          <UiBadge tone="neutral">控制台</UiBadge>
         </NuxtLink>
         <button
           type="button"
@@ -70,7 +70,7 @@ onMounted(() => {
           class="flex h-9 items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 text-sm transition-colors duration-150"
           :class="
             isActive(item.to)
-              ? 'bg-primary-soft font-medium text-primary'
+              ? 'bg-ink font-medium text-paper'
               : 'text-text-2 hover:bg-surface-2 hover:text-text'
           "
           :aria-current="isActive(item.to) ? 'page' : undefined"
@@ -130,7 +130,7 @@ onMounted(() => {
     />
 
     <div class="lg:pl-60">
-      <header class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-bg/85 px-4 backdrop-blur-sm">
+      <header class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-bg px-4">
         <button
           type="button"
           class="inline-flex size-8 items-center justify-center rounded-[var(--radius-sm)] text-text-2 hover:bg-surface-2 hover:text-text lg:hidden"

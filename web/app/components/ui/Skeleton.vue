@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * Skeleton —— 加载占位
- * 用背景色阶 + 微光动画表达加载，不引入额外装饰
+ * 扁平灰块 + 1px 软线描边：像待填写的表格空位，不做微光扫过
  */
 const props = withDefaults(
   defineProps<{
@@ -38,7 +38,7 @@ const radiusClass = computed(() => {
     <span
       v-for="index in count"
       :key="index"
-      class="skeleton-shimmer block"
+      class="skeleton-block block border border-border-soft"
       :class="radiusClass"
       :style="{
         width: index === count && count > 1 ? lastLineWidth : width,

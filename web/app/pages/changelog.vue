@@ -98,7 +98,7 @@ useHead({
 
     <ol class="mt-8 space-y-6">
       <li v-for="release in releases" :key="release.version" class="relative border-l border-border pl-5">
-        <span class="absolute -left-[5px] top-1.5 size-2.5 rounded-full border-2 border-bg bg-primary" aria-hidden="true" />
+        <span class="absolute -left-[5px] top-1.5 size-2.5 border-2 border-bg bg-ink" aria-hidden="true" />
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="font-mono text-sm font-semibold tabular-nums text-text">{{ release.version }}</h2>
           <UiBadge :tone="release.tone">{{ release.tag }}</UiBadge>

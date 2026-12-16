@@ -14,6 +14,7 @@
 | M2.5 安全加固 | ✅ | TOTP（RFC6238）+ 可选强制 2FA、jti 黑名单即时吊销、step-up 六类敏感操作 |
 | M3 前端 | ✅ | Nuxt 4：111 路由预渲染 0 错误；控制台/后台（含提现/发票/卡密/审计四页）已接真实 API |
 | M3.5 前后端不分离 | ✅ | 前端产物 `//go:embed` 编进 gatehub（`-version` → `web_embedded=true`）；单二进制单端口即含站点，无需 web 目录 / Node 运行时 |
+| M3.6 视觉重构（黑白工业风） | ✅ | 设计 token 改为纯黑白 + 单一危险红；零圆角、零渐变、零柔光；首页改「规格牌 + 终端样例 + 工程图规格条」；111 路由重建 0 错误 |
 | M4 部署资产 | ✅（未真机执行） | install.sh（13 步幂等 + 前端产物获取）、systemd、Caddy/nginx、Docker、CI、runbook |
 | M5 稳定性/对账 | ✅ | worker：超时关单（1min）、每小时对账（1h）、usage_logs 分区维护（24h），cache 租约单实例 |
 | M6 多机线性度 | ⬜ | 需真实 MySQL/Redis 与压测环境 |
@@ -33,7 +34,9 @@ tests/e2e-commerce.ps1                ✅ 商业化 + TOTP + 吊销 + 审计/导
 bash -n deploy/{install,uninstall}.sh ✅   scripts/e2e-install.sh ✅   scripts/web-embed.sh ✅
 install.sh --dry-run（WSL debian13）    ✅ 13/13 步跑通；内嵌/非内嵌两种二进制的摘要与 static_dir 对账均正确
 YAML（config×2 / compose / ci / openapi） ✅ 全部可解析
-pnpm build (web/)                     ✅ 111 routes / 0 error（10m25s，产物 11.63 MB）
+pnpm build (web/)                     ✅ 111 routes / 0 error（3m54s，产物 13.0 MB）
+pnpm lint (eslint)                    ✅ 0 error（22 条历史 prop-default warning，非本次引入）
+站点视觉回归                          ✅ 内嵌产物 `/`、`/pricing`、`/login`、`/console/tokens` 全 200；生产 CSS 含新 token（`--danger-soft` / `.stencil` / `.ruled-grid` / `bg-ink`）
 ```
 
 端到端实测数据：
@@ -68,7 +71,8 @@ pnpm build (web/)                     ✅ 111 routes / 0 error（10m25s，产物
 | CLI | `cmd/cli` | — |
 | 假上游 | `cmd/mockupstream` | — |
 | Worker | `cmd/worker` | — |
-| 前端 | `web/`（26 页面 + 26 组件） | 构建通过（vue-tsc 24 既有类型告警，0 在新增页面） |
+| 前端 | `web/`（26 页面 + 16 ui 组件） | 构建通过（vue-tsc 24 既有类型告警，0 在新增页面） |
+| 前端设计系统（黑白工业风） | `web/app/assets/css/main.css`（唯一 token 真源） | `pnpm lint` 0 error；111 路由重建；内嵌站点实测 |
 
 ## 4. 本轮新增能力（相对上一里程碑）
 
@@ -85,6 +89,7 @@ pnpm build (web/)                     ✅ 111 routes / 0 error（10m25s，产物
 9. **MySQL 与内存语义对齐**：`AddUsed` 负数夹 0、订单 `paid_at`/状态机、卡密/佣金/提现/发票终态不可回退。
 10. **验收脚本**：新增 `tests/e2e-commerce.ps1`、`tests/mysql-integration.ps1`（`-Docker` 或 `-Dsn`）、`dev.ps1 smoke`。
 11. **前后端不分离（本轮）**：新增 `internal/webui`（`//go:embed all:assets` 编入 Nuxt 产物）+ `scripts/web-embed.{ps1,sh}` 同步脚本 + `make web-embed` / `dev.ps1 embed`；`Server.mountStaticSite` 支持内嵌来源并保留 `static_dir` 覆盖与自动回退；`gatehub -version` 输出 `web_embedded=true|false`，`install.sh` 据此跳过 web 包下载并把 `static_dir` 置空；Docker/CI 增加产物同步步骤（`dockerignore` 瘦身上下文）。交付形态变为「一个可执行文件 + 一个端口」。
+12. **前端视觉重构为黑白工业风**：`main.css` 重写为唯一 token 真源——纸白/墨黑双色 + 单一危险红（`#B3261E`，仅错误与危险操作）、零圆角、零渐变、零柔光；层级改由 1px 硬线、反相块（`.plate`）与硬偏移块影（浮层）表达。组件层：Button 实心墨块悬停整块反相、Badge 用「反相/实线/虚线描边」区分状态、Table 表头 ink 下划线 + 行用软分隔、Input 去柔光 focus ring 交回全局 2px ink outline、Skeleton 改静态灰块+1px 描边。布局层：三套布局去掉 `backdrop-blur`，管理后台侧栏固定纯黑（操作台意象），控制台/后台激活项为反相铭牌。首页改为「顶栏规格牌 → 主张 + 终端请求样例 → 四格工程图规格条 → 整块分格能力面板 → 非对称 CTA」。图表折线去平滑、走线性。
 
 ## 5. 关键约束（对所有后续改动）
 

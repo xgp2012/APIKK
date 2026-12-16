@@ -154,7 +154,7 @@ const tabs = [
               <h2 class="mt-8 text-md font-semibold text-text">适用场景</h2>
               <ul class="mt-2 grid gap-1.5 text-sm leading-relaxed text-text-2 sm:grid-cols-2">
                 <li v-for="useCase in current.useCases" :key="useCase" class="flex items-start gap-2">
-                  <span class="mt-1.5 size-1 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                  <span class="mt-1.5 size-1.5 shrink-0 bg-ink" aria-hidden="true" />
                   {{ useCase }}
                 </li>
               </ul>

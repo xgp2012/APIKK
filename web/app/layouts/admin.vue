@@ -103,19 +103,19 @@ onMounted(async () => {
 <template>
   <div class="min-h-dvh bg-bg">
     <aside
-      class="fixed inset-y-0 left-0 z-50 w-60 border-r border-[#22262e] bg-[#0d0f13] transition-transform duration-200 lg:translate-x-0"
+      class="fixed inset-y-0 left-0 z-50 w-60 border-r border-white/15 bg-[#0a0a0a] transition-transform duration-200 lg:translate-x-0"
       :class="drawerOpen ? 'translate-x-0' : '-translate-x-full'"
       aria-label="管理后台导航"
     >
-      <div class="flex h-14 items-center justify-between border-b border-[#22262e] px-4">
+      <div class="flex h-14 items-center justify-between border-b border-white/15 px-4">
         <NuxtLink to="/admin" class="flex items-center gap-2">
-          <span class="flex size-6 items-center justify-center rounded-[var(--radius-sm)] bg-[#6d67f0] text-[13px] font-bold text-white">G</span>
-          <span class="text-sm font-semibold text-[#eceef2]">GateHub</span>
-          <span class="rounded-[var(--radius-sm)] bg-[#2c1119] px-1.5 py-0.5 text-[11px] font-medium text-[#f0739a]">ADMIN</span>
+          <span class="flex size-6 items-center justify-center rounded-[var(--radius-sm)] bg-white text-[13px] font-bold text-black">G</span>
+          <span class="text-sm font-semibold tracking-tight text-white">GateHub</span>
+          <span class="stencil rounded-[var(--radius-sm)] border border-white/40 px-1.5 py-0.5 text-[10px] text-white">ADMIN</span>
         </NuxtLink>
         <button
           type="button"
-          class="rounded-[var(--radius-sm)] p-1 text-[#6d7481] hover:text-[#cfd3dc] lg:hidden"
+          class="rounded-[var(--radius-sm)] p-1 text-white/50 hover:text-white lg:hidden"
           aria-label="关闭菜单"
           @click="drawerOpen = false"
         >
@@ -133,8 +133,8 @@ onMounted(async () => {
           class="flex h-9 items-center rounded-[var(--radius-sm)] px-2.5 text-sm transition-colors duration-150"
           :class="
             isActive(item.to)
-              ? 'bg-[#1c1f27] font-medium text-[#eceef2]'
-              : 'text-[#9aa1ad] hover:bg-[#151822] hover:text-[#eceef2]'
+              ? 'bg-white font-medium text-black'
+              : 'text-white/60 hover:bg-white/10 hover:text-white'
           "
           :aria-current="isActive(item.to) ? 'page' : undefined"
         >
@@ -153,10 +153,10 @@ onMounted(async () => {
         </NuxtLink>
       </nav>
 
-      <div class="absolute inset-x-0 bottom-0 border-t border-[#22262e] p-2">
+      <div class="absolute inset-x-0 bottom-0 border-t border-white/15 p-2">
         <NuxtLink
           to="/console"
-          class="flex h-9 items-center rounded-[var(--radius-sm)] px-2.5 text-sm text-[#9aa1ad] hover:bg-[#151822] hover:text-[#eceef2]"
+          class="flex h-9 items-center rounded-[var(--radius-sm)] px-2.5 text-sm text-white/60 hover:bg-white/10 hover:text-white"
         >
           切换到用户控制台
         </NuxtLink>
@@ -171,7 +171,7 @@ onMounted(async () => {
     />
 
     <div class="lg:pl-60">
-      <header class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-bg/85 px-4 backdrop-blur-sm">
+      <header class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-bg px-4">
         <button
           type="button"
           class="inline-flex size-8 items-center justify-center rounded-[var(--radius-sm)] text-text-2 hover:bg-surface-2 hover:text-text lg:hidden"
@@ -198,8 +198,11 @@ onMounted(async () => {
       </header>
 
       <div class="mx-auto w-full max-w-6xl px-4 py-6">
-        <div class="mb-4 rounded-[var(--radius)] border border-tone-amber-soft bg-tone-amber-soft px-3 py-2 text-xs text-tone-amber">
-          后台为高权限区域：改密钥 / 改价 / 退款需 root 或 step-up 2FA；建议限制 IP 白名单。
+        <div class="mb-4 flex items-stretch border border-ink bg-surface-2">
+          <span class="hatch w-2.5 shrink-0 border-r border-ink" aria-hidden="true" />
+          <p class="px-3 py-2 text-xs leading-relaxed text-text">
+            <span class="stencil mr-2 text-text-2">注意</span>后台为高权限区域：改密钥 / 改价 / 退款需 root 或 step-up 2FA；建议限制 IP 白名单。
+          </p>
         </div>
         <slot />
       </div>

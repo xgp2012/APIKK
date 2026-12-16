@@ -1,47 +1,64 @@
 /* ================================================================== *
- * GateHub 设计系统入口（plan 11.2 逐条落地）
- * Tailwind CSS v4：CSS 变量为唯一真源，@theme 负责把 token 映射成工具类
+ * GateHub 设计系统 —— 扁平黑白工业风（flat monochrome industrial）
+ *
+ * 硬约束（改样式前先读）：
+ *   1. 零圆角（--radius* 全为 0），零渐变，零柔光投影；
+ *   2. 层级只靠 1px 实线、背景反相与留白表达；浮层用硬偏移块影；
+ *   3. 色彩只有「纸白 / 墨黑」两色 + 一个危险红（#B3261E，仅用于错误与危险操作）；
+ *   4. 数据一律等宽数字；标签用小号字距放开的等宽字（.stencil）；
+ *   5. 动效只服务于状态变化（浮层进出、骨架），不做入场编舞。
  * ================================================================== */
 
 @import "tailwindcss";
 
 /* ------------------------------------------------------------------ *
- * 1. Design Tokens —— 浅色 + .dark，键名与 plan 11.2 完全一致
+ * 1. Design Tokens —— 浅色为纸，.dark 为反相
  * ------------------------------------------------------------------ */
 :root {
-  /* 中性骨架（浅色） */
-  --bg: #fbfbfc;
-  --surface: #ffffff;
-  --surface-2: #f4f5f7;
-  --border: #e6e8ec;
-  --border-strong: #d3d7de;
-  --text: #101114;
-  --text-2: #5b6270;
-  --text-3: #8b92a0;
-  /* 主色（交互） */
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
-  --primary-soft: #eef0ff;
-  /* 多色调语义板：模块识别色 */
-  --tone-cyan: #0ea5b7;
-  --tone-cyan-soft: #e6f7fa;
-  --tone-violet: #7c5cfc;
-  --tone-violet-soft: #f0ecff;
-  --tone-amber: #d97706;
-  --tone-amber-soft: #fdf4e3;
-  --tone-emerald: #0f9d63;
-  --tone-emerald-soft: #e7f7ef;
-  --tone-rose: #e11d48;
-  --tone-rose-soft: #fdeaee;
+  /* 纸与墨 */
+  --paper: #ffffff;
+  --ink: #0a0a0a;
+
+  /* 中性骨架 */
+  --bg: var(--paper);
+  --surface: var(--paper);
+  --surface-2: #f4f4f4;
+  --surface-invert: var(--ink);
+  --border: var(--ink);
+  --border-soft: #d8d8d8;
+  --border-strong: var(--ink);
+  --text: var(--ink);
+  --text-2: #4a4a4a;
+  --text-3: #8a8a8a;
+
+  /* 交互色即墨色：实心按钮是黑块，悬停反相 */
+  --primary: var(--ink);
+  --primary-hover: #2a2a2a;
+  --primary-soft: #f0f0f0;
+
+  /* 模块识别色：黑白系统里一律降为灰阶，仅玫瑰保留危险红 */
+  --tone-cyan: var(--ink);
+  --tone-cyan-soft: #f2f2f2;
+  --tone-violet: var(--ink);
+  --tone-violet-soft: #f7f7f7;
+  --tone-amber: #2b2b2b;
+  --tone-amber-soft: #f2f2f2;
+  --tone-emerald: var(--ink);
+  --tone-emerald-soft: #ededed;
+  --tone-rose: var(--danger);
+  --tone-rose-soft: var(--danger-soft);
+
   /* 状态 */
-  --ok: #0f9d63;
-  --warn: #d97706;
-  --danger: #e11d48;
-  --info: #4f46e5;
-  /* 尺度 */
-  --radius: 10px;
-  --radius-sm: 6px;
-  --radius-lg: 16px;
+  --ok: var(--ink);
+  --warn: #3d3d3d;
+  --danger: #b3261e;
+  --danger-soft: #fbeae8;
+  --info: var(--ink);
+
+  /* 尺度：工业风不留圆角 */
+  --radius: 0px;
+  --radius-sm: 0px;
+  --radius-lg: 0px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -53,39 +70,47 @@
   --font-ui: 'InterVariable', 'Inter', 'Noto Sans SC', system-ui, -apple-system, 'Segoe UI',
     'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --shadow-overlay: 0 8px 24px -8px rgb(16 17 20 / 0.16);
+  /* 浮层唯一的立体感：印刷硬偏移块影 */
+  --shadow-overlay: 6px 6px 0 0 var(--text);
 }
 
 .dark {
-  --bg: #0b0c0f;
-  --surface: #111318;
-  --surface-2: #171a20;
-  --border: #23262e;
-  --border-strong: #313640;
-  --text: #f2f3f5;
-  --text-2: #a3a9b6;
-  --text-3: #6d7481;
-  --primary: #6d67f0;
-  --primary-hover: #8681f5;
-  --primary-soft: #1b1c33;
-  --tone-cyan-soft: #0c2a2f;
-  --tone-violet-soft: #1d1a33;
-  --tone-amber-soft: #2b2110;
-  --tone-emerald-soft: #0d2419;
-  --tone-rose-soft: #2c1119;
-  --shadow-overlay: 0 8px 24px -8px rgb(0 0 0 / 0.6);
+  --paper: #0a0a0a;
+  --ink: #f5f5f5;
+  --bg: var(--paper);
+  --surface: #101010;
+  --surface-2: #191919;
+  --surface-invert: var(--ink);
+  --border: #f5f5f5;
+  --border-soft: #2e2e2e;
+  --border-strong: #f5f5f5;
+  --text: #f5f5f5;
+  --text-2: #b4b4b4;
+  --text-3: #7a7a7a;
+  --primary: #f5f5f5;
+  --primary-hover: #d8d8d8;
+  --primary-soft: #1f1f1f;
+  --tone-amber: #d0d0d0;
+  --tone-amber-soft: #1c1c1c;
+  --ok: #f5f5f5;
+  --warn: #c9c9c9;
+  --danger: #ff6b5e;
+  --danger-soft: #2a1210;
+  --info: #f5f5f5;
 }
 
 /* ------------------------------------------------------------------ *
  * 2. @theme —— token → 工具类
- *    bg-bg / bg-surface / bg-surface-2 / text-text-2 / border-border
- *    bg-primary / text-primary / ring-primary / bg-tone-cyan-soft ...
  * ------------------------------------------------------------------ */
 @theme {
   --color-bg: var(--bg);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
+  --color-surface-invert: var(--surface-invert);
   --color-border: var(--border);
+  --color-border-soft: var(--border-soft);
   --color-border-strong: var(--border-strong);
   --color-text: var(--text);
   --color-text-2: var(--text-2);
@@ -109,6 +134,7 @@
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
   --color-info: var(--info);
 
   --radius-sm: var(--radius-sm);
@@ -118,7 +144,7 @@
   --font-sans: var(--font-ui);
   --font-mono: var(--font-mono);
 
-  /* 字号阶梯：12 / 13 / 14 / 16 / 20 / 24 / 32 / 44 */
+  /* 字号阶梯：12 / 13 / 14 / 16 / 20 / 24 / 32 / 44 / 56 */
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
@@ -127,11 +153,11 @@
   --text-xl: 24px;
   --text-2xl: 32px;
   --text-3xl: 44px;
+  --text-4xl: 56px;
 }
 
 /* ------------------------------------------------------------------ *
  * 3. 自托管字体：font-display: swap（避免首屏文字不可见）
- *    字体文件放在 web/public/fonts/，此处先尝试 local()，缺失时静默回退系统字体
  * ------------------------------------------------------------------ */
 @font-face {
   font-family: 'InterVariable';
@@ -185,10 +211,10 @@
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    font-variant-numeric: tabular-nums;
   }
 
   /* 数字一律等宽，金额右对齐由组件保证 */
-  body,
   .tabular {
     font-variant-numeric: tabular-nums;
   }
@@ -199,8 +225,9 @@
   h4 {
     color: var(--text);
     font-weight: 600;
-    letter-spacing: -0.01em;
-    line-height: 1.25;
+    /* 工业风的紧字距：标题当结构件用，不当装饰 */
+    letter-spacing: -0.02em;
+    line-height: 1.2;
   }
 
   a {
@@ -208,14 +235,15 @@
     text-decoration: none;
   }
 
+  /* 选中即反相（印刷品上划重点的做法） */
   ::selection {
-    background: var(--primary-soft);
-    color: var(--text);
+    background: var(--ink);
+    color: var(--paper);
   }
 
-  /* 不建议自定义滚动条装饰（plan 11.2），仅在浮层内部允许细滚动条 */
+  /* 焦点是结构性的：硬边黑框，不用柔光 */
   :focus-visible {
-    outline: 2px solid var(--primary);
+    outline: 2px solid var(--ink);
     outline-offset: 2px;
   }
 
@@ -226,10 +254,18 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  /* 打印友好：黑白系统天生适合，去掉所有背景 */
+  @media print {
+    body {
+      background: #fff;
+      color: #000;
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ *
- * 5. 动效（120–200ms 微动效）
+ * 5. 动效（只服务状态变化，160–180ms）
  * ------------------------------------------------------------------ */
 @keyframes gh-fade-in {
   from {
@@ -243,18 +279,18 @@
 @keyframes gh-pop-in {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.99);
+    transform: translate(-50%, calc(-50% + 6px));
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate(-50%, -50%);
   }
 }
 
 @keyframes gh-toast-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -271,61 +307,72 @@
   }
 }
 
-@keyframes gh-shimmer {
-  from {
-    background-position: -200% 0;
-  }
-  to {
-    background-position: 200% 0;
-  }
-}
-
 @layer utilities {
   .anim-fade-in {
-    animation: gh-fade-in 160ms ease-out both;
+    animation: gh-fade-in 160ms linear both;
   }
 
   .anim-pop-in {
-    animation: gh-pop-in 160ms ease-out both;
+    animation: gh-pop-in 160ms cubic-bezier(0.2, 0.9, 0.2, 1) both;
   }
 
   .anim-toast-in {
-    animation: gh-toast-in 180ms ease-out both;
+    animation: gh-toast-in 160ms linear both;
   }
 
   .anim-slide-in-right {
     animation: gh-slide-in-right 180ms ease-out both;
   }
 
-  /* 营销页 hero 唯一允许的装饰：极淡径向光晕（plan 11.2 例外条款） */
-  .hero-glow {
-    position: relative;
+  /* 小号等宽标签：规格牌、序号、单位（.stencil） */
+  .stencil {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.4;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    font-variant-numeric: tabular-nums;
   }
 
-  .hero-glow::before {
-    content: '';
-    position: absolute;
-    inset: -40% 10% auto;
-    height: 420px;
-    pointer-events: none;
-    background: radial-gradient(
-      60% 60% at 50% 0%,
-      color-mix(in oklab, var(--primary) 12%, transparent) 0%,
-      transparent 100%
-    );
-    z-index: -1;
+  /* 反相块：黑底白字的「铭牌」，用于分区标题与强调条 */
+  .plate {
+    background: var(--surface-invert);
+    color: var(--paper);
   }
 
-  /* 骨架屏微光 */
-  .skeleton-shimmer {
-    background-image: linear-gradient(
-      90deg,
-      var(--surface-2) 25%,
-      color-mix(in oklab, var(--border) 60%, var(--surface-2)) 37%,
-      var(--surface-2) 63%
+  .dark .plate {
+    color: #0a0a0a;
+  }
+
+  /* 危险斜纹带：只用于风险提示的左侧标记 */
+  .hatch {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      var(--ink) 0 6px,
+      transparent 6px 12px
     );
-    background-size: 200% 100%;
-    animation: gh-shimmer 1.4s ease-in-out infinite;
+  }
+
+  /* 结构网格：单元格 1px 硬线，靠边框拼出工程图感 */
+  .ruled-grid {
+    display: grid;
+    gap: 1px;
+    background: var(--ink);
+    border: 1px solid var(--ink);
+  }
+
+  .ruled-grid > * {
+    background: var(--surface);
+  }
+
+  /* 骨架：静态灰块，不做微光扫过 */
+  .skeleton-block {
+    background: var(--surface-2);
+  }
+
+  /* 细横线（表格内的软分隔） */
+  .hairline {
+    border-color: var(--border-soft);
   }
 }
 
@@ -336,6 +383,7 @@
   color: var(--text-2);
   font-size: 15px;
   line-height: 1.75;
+  max-width: 76ch;
 }
 
 .prose-gh > * + * {
@@ -343,13 +391,15 @@
 }
 
 .prose-gh h2 {
-  margin-top: 40px;
+  margin-top: 44px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ink);
   font-size: 20px;
   color: var(--text);
 }
 
 .prose-gh h3 {
-  margin-top: 28px;
+  margin-top: 30px;
   font-size: 16px;
   color: var(--text);
 }
@@ -365,9 +415,14 @@
 }
 
 .prose-gh a {
-  color: var(--primary);
+  color: var(--text);
   text-decoration: underline;
+  text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+}
+
+.prose-gh a:hover {
+  background: var(--surface-2);
 }
 
 .prose-gh ul,
@@ -377,7 +432,7 @@
 }
 
 .prose-gh ul {
-  list-style-type: disc;
+  list-style-type: square;
 }
 
 .prose-gh ol {
@@ -389,8 +444,7 @@
 }
 
 .prose-gh code {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
   background: var(--surface-2);
   padding: 1px 5px;
   font-size: 12.5px;
@@ -399,8 +453,7 @@
 
 .prose-gh pre {
   overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--ink);
   background: var(--surface-2);
   padding: 16px;
   font-size: 12.5px;
@@ -414,7 +467,7 @@
 }
 
 .prose-gh blockquote {
-  border-left: 3px solid var(--border-strong);
+  border-left: 3px solid var(--ink);
   padding: 2px 0 2px 14px;
   color: var(--text-3);
 }
@@ -427,7 +480,7 @@
 
 .prose-gh th,
 .prose-gh td {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-soft);
   padding: 8px 10px;
   text-align: left;
 }
@@ -436,9 +489,10 @@
   background: var(--surface-2);
   color: var(--text);
   font-weight: 600;
+  border-bottom-color: var(--ink);
 }
 
 .prose-gh hr {
   border: 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--ink);
 }

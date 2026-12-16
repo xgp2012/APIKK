@@ -45,13 +45,13 @@ useHead({
         v-for="post in list"
         :key="post.path"
         :to="post.path"
-        class="group flex flex-col gap-1 py-4 transition-colors duration-150 hover:bg-surface-2/40"
+        class="group flex flex-col gap-1 py-4 transition-colors duration-150 hover:bg-surface-2"
       >
         <div class="flex items-center gap-2">
           <span class="font-mono text-[11px] tabular-nums text-text-3">{{ post.date ?? '' }}</span>
           <UiBadge v-if="post.tag" tone="neutral">{{ post.tag }}</UiBadge>
         </div>
-        <h2 class="text-md font-medium text-text group-hover:text-primary">{{ post.title }}</h2>
+        <h2 class="text-md font-medium text-text group-hover:underline">{{ post.title }}</h2>
         <p class="text-sm leading-relaxed text-text-2">{{ post.description }}</p>
       </NuxtLink>
     </div>

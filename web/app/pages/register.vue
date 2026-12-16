@@ -79,80 +79,86 @@ useSeoMeta({
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-md flex-col px-4 py-16">
-    <div class="text-center">
-      <span class="mx-auto flex size-9 items-center justify-center rounded-[var(--radius)] bg-primary text-md font-bold text-white">G</span>
-      <h1 class="mt-4 text-xl font-semibold tracking-tight text-text">创建账号</h1>
-      <p class="mt-1.5 text-sm text-text-2">注册后即可创建 API 令牌，按实际用量结算。</p>
+  <div class="mx-auto w-full max-w-md px-4 py-16">
+    <div class="border border-ink">
+      <div class="flex items-center justify-between border-b border-ink bg-ink px-4 py-2">
+        <span class="stencil text-paper">GateHub / 创建账号</span>
+        <span class="stencil text-paper/60">Register</span>
+      </div>
+
+      <div class="p-6">
+        <h1 class="text-xl font-semibold tracking-tight text-text">创建账号</h1>
+        <p class="mt-1 text-sm text-text-2">注册后即可创建 API 令牌，按实际用量结算。</p>
+
+        <form class="mt-6 space-y-4" novalidate @submit.prevent="onSubmit">
+          <UiInput
+            v-model="email"
+            type="email"
+            label="邮箱"
+            placeholder="you@example.com"
+            autocomplete="email"
+            required
+          />
+          <UiInput
+            v-model="username"
+            label="用户名（可选）"
+            :placeholder="suggestedUsername || '留空自动生成'"
+            autocomplete="username"
+            :error="usernameValid ? '' : '2–64 位，字母或数字开头，仅允许字母、数字、下划线、连字符'"
+            :hint="suggestedUsername && !username ? `留空将使用：${suggestedUsername}` : '登录时可用邮箱或用户名'"
+            :maxlength="64"
+          />
+          <UiInput
+            v-model="password"
+            type="password"
+            label="密码"
+            placeholder="至少 8 位"
+            autocomplete="new-password"
+            :hint="passwordHint"
+            :error="errorText"
+            required
+          />
+          <UiInput
+            v-model="confirm"
+            type="password"
+            label="确认密码"
+            placeholder="再输入一次"
+            autocomplete="new-password"
+            :error="mismatch ? '两次输入的密码不一致' : ''"
+            required
+          />
+          <UiInput
+            v-model="inviteCode"
+            label="邀请码（可选）"
+            placeholder="如 GH-XXXXXX"
+            hint="填写邀请码后，邀请人获得返佣，你也会记录归属关系"
+            :maxlength="32"
+          />
+
+          <label class="flex cursor-pointer items-start gap-2 text-xs leading-relaxed text-text-2">
+            <input
+              v-model="agreed"
+              type="checkbox"
+              class="mt-0.5 size-3.5 shrink-0 rounded-none border-border accent-[var(--ink)]"
+            >
+            <span>
+              我已阅读并同意
+              <NuxtLink to="/legal/terms" class="text-primary underline underline-offset-2">服务条款</NuxtLink>、
+              <NuxtLink to="/legal/aup" class="text-primary underline underline-offset-2">可接受使用政策</NuxtLink>
+              与
+              <NuxtLink to="/legal/privacy" class="text-primary underline underline-offset-2">隐私政策</NuxtLink>。
+            </span>
+          </label>
+
+          <UiButton type="submit" size="lg" block :loading="submitting" :disabled="!canSubmit">
+            注册并登录
+          </UiButton>
+        </form>
+
+        <div class="mt-6 border-t border-border-soft pt-3 text-xs">
+          已有账号？<NuxtLink to="/login" class="text-text-2 underline underline-offset-2 hover:text-text">直接登录</NuxtLink>
+        </div>
+      </div>
     </div>
-
-    <form class="mt-8 space-y-4" novalidate @submit.prevent="onSubmit">
-      <UiInput
-        v-model="email"
-        type="email"
-        label="邮箱"
-        placeholder="you@example.com"
-        autocomplete="email"
-        required
-      />
-      <UiInput
-        v-model="username"
-        label="用户名（可选）"
-        :placeholder="suggestedUsername || '留空自动生成'"
-        autocomplete="username"
-        :error="usernameValid ? '' : '2–64 位，字母或数字开头，仅允许字母、数字、下划线、连字符'"
-        :hint="suggestedUsername && !username ? `留空将使用：${suggestedUsername}` : '登录时可用邮箱或用户名'"
-        :maxlength="64"
-      />
-      <UiInput
-        v-model="password"
-        type="password"
-        label="密码"
-        placeholder="至少 8 位"
-        autocomplete="new-password"
-        :hint="passwordHint"
-        :error="errorText"
-        required
-      />
-      <UiInput
-        v-model="confirm"
-        type="password"
-        label="确认密码"
-        placeholder="再输入一次"
-        autocomplete="new-password"
-        :error="mismatch ? '两次输入的密码不一致' : ''"
-        required
-      />
-      <UiInput
-        v-model="inviteCode"
-        label="邀请码（可选）"
-        placeholder="如 GH-XXXXXX"
-        hint="填写邀请码后，邀请人获得返佣，你也会记录归属关系"
-        :maxlength="32"
-      />
-
-      <label class="flex cursor-pointer items-start gap-2 text-xs leading-relaxed text-text-2">
-        <input
-          v-model="agreed"
-          type="checkbox"
-          class="mt-0.5 size-3.5 shrink-0 rounded-[3px] border-border-strong accent-[var(--primary)]"
-        >
-        <span>
-          我已阅读并同意
-          <NuxtLink to="/legal/terms" class="text-primary underline underline-offset-2">服务条款</NuxtLink>、
-          <NuxtLink to="/legal/aup" class="text-primary underline underline-offset-2">可接受使用政策</NuxtLink>
-          与
-          <NuxtLink to="/legal/privacy" class="text-primary underline underline-offset-2">隐私政策</NuxtLink>。
-        </span>
-      </label>
-
-      <UiButton type="submit" size="lg" block :loading="submitting" :disabled="!canSubmit">
-        注册并登录
-      </UiButton>
-    </form>
-
-    <p class="mt-6 text-center text-xs text-text-3">
-      已有账号？<NuxtLink to="/login" class="text-text-2 underline underline-offset-2 hover:text-text">直接登录</NuxtLink>
-    </p>
   </div>
 </template>

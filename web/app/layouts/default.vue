@@ -29,10 +29,10 @@ const year = new Date().getFullYear()
 
 <template>
   <div class="flex min-h-dvh flex-col">
-    <header class="sticky top-0 z-40 border-b border-border bg-bg/85 backdrop-blur-sm">
+    <header class="sticky top-0 z-40 border-b border-border bg-bg">
       <div class="mx-auto flex h-14 w-full max-w-6xl items-center gap-6 px-4">
         <NuxtLink to="/" class="flex items-center gap-2" aria-label="GateHub 首页">
-          <span class="flex size-6 items-center justify-center rounded-[var(--radius-sm)] bg-primary text-[13px] font-bold text-white">G</span>
+          <span class="flex size-6 items-center justify-center rounded-[var(--radius-sm)] bg-ink text-[13px] font-bold text-paper">G</span>
           <span class="text-sm font-semibold tracking-tight text-text">GateHub</span>
         </NuxtLink>
 
@@ -42,7 +42,11 @@ const year = new Date().getFullYear()
             :key="item.to"
             :to="item.to"
             class="rounded-[var(--radius-sm)] px-2.5 py-1.5 text-sm transition-colors duration-150"
-            :class="isActive(item.to) ? 'text-text font-medium' : 'text-text-2 hover:text-text'"
+            :class="
+              isActive(item.to)
+                ? 'text-text font-medium [box-shadow:inset_0_-2px_0_0_var(--ink)]'
+                : 'text-text-2 hover:text-text'
+            "
           >
             {{ item.label }}
           </NuxtLink>
@@ -104,19 +108,19 @@ const year = new Date().getFullYear()
       <slot />
     </main>
 
-    <footer class="mt-16 border-t border-border bg-surface">
+    <footer class="mt-16 border-t border-ink bg-surface">
       <div class="mx-auto grid w-full max-w-6xl gap-8 px-4 py-10 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <div class="flex items-center gap-2">
-            <span class="flex size-5 items-center justify-center rounded-[var(--radius-sm)] bg-primary text-[11px] font-bold text-white">G</span>
-            <span class="text-sm font-semibold text-text">GateHub</span>
+            <span class="flex size-5 items-center justify-center rounded-[var(--radius-sm)] bg-ink text-[11px] font-bold text-paper">G</span>
+            <span class="text-sm font-semibold tracking-tight text-text">GateHub</span>
           </div>
           <p class="mt-2 max-w-xs text-xs leading-relaxed text-text-3">
             OpenAI 兼容的多模型 API 网关。统一令牌、按量计费、渠道容错与用量看板。
           </p>
         </div>
         <div>
-          <p class="text-xs font-medium text-text">产品</p>
+          <p class="stencil text-text-2">产品</p>
           <ul class="mt-2 space-y-1.5 text-xs text-text-2">
             <li><NuxtLink to="/models" class="hover:text-text">模型目录</NuxtLink></li>
             <li><NuxtLink to="/pricing" class="hover:text-text">价格</NuxtLink></li>
@@ -124,7 +128,7 @@ const year = new Date().getFullYear()
           </ul>
         </div>
         <div>
-          <p class="text-xs font-medium text-text">开发者</p>
+          <p class="stencil text-text-2">开发者</p>
           <ul class="mt-2 space-y-1.5 text-xs text-text-2">
             <li><NuxtLink to="/docs/quickstart" class="hover:text-text">快速开始</NuxtLink></li>
             <li><NuxtLink to="/docs/sdk" class="hover:text-text">SDK 对接</NuxtLink></li>
@@ -132,7 +136,7 @@ const year = new Date().getFullYear()
           </ul>
         </div>
         <div>
-          <p class="text-xs font-medium text-text">法律</p>
+          <p class="stencil text-text-2">法律</p>
           <ul class="mt-2 space-y-1.5 text-xs text-text-2">
             <li><NuxtLink to="/legal/terms" class="hover:text-text">服务条款</NuxtLink></li>
             <li><NuxtLink to="/legal/privacy" class="hover:text-text">隐私政策</NuxtLink></li>
@@ -140,10 +144,10 @@ const year = new Date().getFullYear()
           </ul>
         </div>
       </div>
-      <div class="border-t border-border">
-        <div class="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-text-3">
+      <div class="border-t border-ink bg-ink">
+        <div class="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3 text-[11px] text-paper/70">
           <p>© {{ year }} GateHub · 保留所有权利</p>
-          <p class="font-mono">价格更新时间：2026-12-15</p>
+          <p class="stencil">价格更新 / 2026-12-15</p>
         </div>
       </div>
     </footer>

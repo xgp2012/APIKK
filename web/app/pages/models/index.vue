@@ -135,11 +135,11 @@ useHead({
         v-for="model in filtered"
         :key="model.slug"
         :to="`/models/${model.slug}`"
-        class="group rounded-[var(--radius)] border border-border bg-surface p-4 transition-colors duration-150 hover:border-border-strong hover:bg-surface-2/40"
+        class="group rounded-[var(--radius)] border border-border bg-surface p-4 transition-colors duration-150 hover:bg-surface-2"
       >
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
-            <p class="truncate text-sm font-medium text-text group-hover:text-primary">{{ model.name }}</p>
+            <p class="truncate text-sm font-medium text-text group-hover:underline">{{ model.name }}</p>
             <p class="mt-0.5 text-xs text-text-3">{{ model.vendor }}</p>
           </div>
           <UiBadge :tone="model.tone">{{ formatContext(model.contextWindow) }}</UiBadge>

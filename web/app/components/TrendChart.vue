@@ -53,6 +53,7 @@ async function render() {
       trigger: 'axis',
       backgroundColor: style.getPropertyValue('--surface').trim() || '#fff',
       borderColor,
+      borderWidth: 1,
       textStyle: { color: style.getPropertyValue('--text').trim() || '#101114', fontSize: 12 },
       valueFormatter: (value: number) => `${value}${props.unit}`,
     },
@@ -66,17 +67,18 @@ async function render() {
     },
     yAxis: {
       type: 'value',
-      splitLine: { lineStyle: { color: borderColor, type: 'dashed' } },
+      splitLine: { lineStyle: { color: borderColor, type: 'dashed', opacity: 0.6 } },
       axisLabel: { color: textColor, fontSize: 11 },
     },
     series: [
       {
         type: 'line',
-        smooth: true,
+        // 工业风：折线不做平滑，读数按线性插值看
+        smooth: false,
         data: props.points,
         showSymbol: false,
-        lineStyle: { width: 1.8, color: line },
-        areaStyle: { color: line, opacity: 0.08 },
+        lineStyle: { width: 1.5, color: line },
+        areaStyle: { color: line, opacity: 0.06 },
       },
     ],
   })

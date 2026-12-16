@@ -72,10 +72,10 @@ function onInput(event: Event) {
     </label>
 
     <div class="relative flex items-center">
-      <!-- 错误态左侧 3px 语义色条 -->
+      <!-- 错误态左侧 3px 危险色条 -->
       <span
         v-if="error"
-        class="pointer-events-none absolute left-0 top-1/2 h-[60%] w-[3px] -translate-y-1/2 rounded-full bg-danger"
+        class="pointer-events-none absolute left-0 top-1/2 z-10 h-full w-[3px] -translate-y-1/2 bg-danger"
         aria-hidden="true"
       />
       <slot name="prefix" />
@@ -91,12 +91,10 @@ function onInput(event: Event) {
         :maxlength="maxlength"
         :aria-invalid="error ? 'true' : undefined"
         :aria-describedby="error ? `${inputId}-error` : hint ? `${inputId}-hint` : undefined"
-        class="w-full rounded-[var(--radius)] border bg-surface px-3 text-text placeholder:text-text-3 transition-colors duration-150 disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-text-3 focus:outline-none"
+        class="w-full rounded-[var(--radius)] border bg-surface px-3 text-text placeholder:text-text-3 transition-colors duration-150 disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-text-3"
         :class="[
           heightClass,
-          error
-            ? 'border-danger pl-3.5 focus:border-danger focus:ring-2 focus:ring-danger/20'
-            : 'border-border focus:border-primary focus:ring-2 focus:ring-primary/15',
+          error ? 'border-danger' : 'border-border hover:border-border-strong',
           $slots.suffix ? 'pr-10' : '',
         ]"
         @input="onInput"
