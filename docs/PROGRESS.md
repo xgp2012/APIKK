@@ -30,9 +30,10 @@ tests/smoke.ps1                       ✅
 tests/e2e-chat.ps1                    ✅ 数据面
 tests/e2e-commerce.ps1                ✅ 商业化 + TOTP + 吊销 + 审计/导出
 内嵌站点实测（static_dir 置空）        ✅ 单二进制托管站点 + 深链回退 + Range + API 未被劫持
-bash -n deploy/{install,uninstall}.sh ✅   scripts/e2e-install.sh ✅
+bash -n deploy/{install,uninstall}.sh ✅   scripts/e2e-install.sh ✅   scripts/web-embed.sh ✅
+install.sh --dry-run（WSL debian13）    ✅ 13/13 步跑通；内嵌/非内嵌两种二进制的摘要与 static_dir 对账均正确
 YAML（config×2 / compose / ci / openapi） ✅ 全部可解析
-pnpm build (web/)                     ✅ 111 routes / 0 error
+pnpm build (web/)                     ✅ 111 routes / 0 error（10m25s，产物 11.63 MB）
 ```
 
 端到端实测数据：
@@ -118,4 +119,5 @@ pnpm build (web/)                     ✅ 111 routes / 0 error
 - **静态站点发版**（两种形态任选）：
   - 内嵌（默认）：`cd web && pnpm build` → `./scripts/web-embed.sh` → `make build-gateway` → `install.sh --upgrade`（换二进制即换站点，回滚同样原子）；
   - 外部覆盖：把 `server.static_dir` 指向目录并替换其中产物即可（`index.html` 是 no-cache，`/_nuxt/**` 带哈希 immutable），无需重启进程；目录不可用时自动回退内嵌站点。
+- **形态迁移不用手改配置**：`install.sh` 在安装/升级/回滚结束时用 `gatehub -version` 的 `web_embedded` 对账 `static_dir`——内嵌二进制（且未显式 `--web-src`）会把 `static_dir` 置空，回滚到未内嵌的旧版则把 `static_dir` 指回 `${WEB_DIR}/public`（存在时），避免「升了版页面没变」或「回滚后站点 404」。
 - **对账告警**：worker 每小时输出 `usage_hourly` 与 `usage_logs` 差异，超过 1 元记 Error + 审计 `reconcile.usage_diff`，需值班跟进，不会自动改账。

@@ -973,11 +973,9 @@ step_binary() {
   if gateway_has_embedded_web "${BIN_DIR}/gatehub"; then
     WEB_EMBEDDED=1
     ok "前端产物已内嵌进 gatehub（web_embedded=true），站点由网关自身托管"
-    # static_dir 指向不存在的目录会每次启动告警，内嵌形态下显式置空
-    if [ -z "${GATEHUB_WEB_SRC:-}" ] && [ -f "${ETC_DIR}/config.yaml" ]; then
-      run sed -i 's|^  static_dir: .*$|  static_dir: ""|' "${ETC_DIR}/config.yaml"
-    fi
   fi
+  # 让 static_dir 与「当前生效二进制」的站点来源一致（内嵌置空 / 非内嵌指回外部目录）
+  reconcile_static_dir
 
   step_web_assets
 }
@@ -992,6 +990,27 @@ gateway_has_embedded_web() { # $1 = gatehub 二进制路径
     *web_embedded=true*) return 0 ;;
   esac
   return 1
+}
+
+# reconcile_static_dir：让 server.static_dir 与当前二进制实际携带的站点来源保持一致。
+#
+#   - 二进制内嵌站点（且未显式 --web-src）→ static_dir 置空：否则升级后旧的外部
+#     目录会遮蔽新站点，出现「升了版但页面没变」；
+#   - 二进制未内嵌 → 若外部目录存在则指回它（回滚到旧版时恢复外部目录形态）。
+#
+# 安装 / 升级 / 回滚三处共用，保证任何路径下配置与二进制都不会互相打架。
+reconcile_static_dir() {
+  local cfg="${ETC_DIR}/config.yaml"
+  [ -f "${cfg}" ] || return 0
+  if gateway_has_embedded_web "${BIN_DIR}/gatehub"; then
+    if [ -z "${GATEHUB_WEB_SRC:-}" ]; then
+      run sed -i 's|^  static_dir: .*$|  static_dir: ""|' "${cfg}"
+      log "  站点来源：二进制内嵌，static_dir 已置空"
+    fi
+  elif [ -d "${WEB_DIR}/public" ]; then
+    run sed -i "s|^  static_dir: .*\$|  static_dir: \"${WEB_DIR}/public\"|" "${cfg}"
+    log "  站点来源：外部目录 ${WEB_DIR}/public（static_dir 已指回）"
+  fi
 }
 
 # 前端产物：二进制已内嵌时不需要外部目录（默认发行形态，单进程单端口）；
@@ -1549,6 +1568,8 @@ do_upgrade() {
     rm -rf "${STAGING_DIR}"
   fi
   ok "二进制已切换（rename 原子生效，新进程由 restart 拉起）"
+  # 新版本可能把站点内嵌进二进制：同步 static_dir，避免旧外部目录遮蔽新站点
+  reconcile_static_dir
 
   step "重启服务"
   restart_units
@@ -1591,6 +1612,8 @@ do_rollback_internal() {
         || warn "迁移回滚失败：人工核对（备份目录 ${BACKUP_DIR}）"
     fi
   fi
+  # 回滚可能切回未内嵌的旧二进制：把 static_dir 指回外部目录（存在时），避免站点 404
+  reconcile_static_dir
   restart_units
   local base waited=0
   base="$(health_base_for_mode)"
