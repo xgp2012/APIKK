@@ -131,12 +131,13 @@ cmd_status() {
 }
 
 cmd_stop() {
-  local pidf="$BASE/run/mysql.pid"
-  if [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; then
-    kill "$(cat "$pidf")" 2>/dev/null || true
+  local pidf="$BASE/run/mysql.pid" pid=""
+  [ -f "$pidf" ] && pid="$(cat "$pidf" 2>/dev/null)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
     local i
     for i in $(seq 1 20); do
-      kill -0 "$(cat "$pidf")" 2>/dev/null || break
+      kill -0 "$pid" 2>/dev/null || break
       sleep 1
     done
     log "已停止"
