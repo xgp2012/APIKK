@@ -91,6 +91,19 @@ Client
 入口：`GET|POST|PATCH /api/v1/admin/channel-prices`、`DELETE /api/v1/admin/channel-prices/{id}`、
 `GET /api/v1/admin/channels/{idOrName}/prices`；前端在「渠道管理 → 编辑渠道」与「模型与定价 → 渠道价格」两处。
 
+### 4.2 分组倍率的数据来源（真实 MySQL 上踩过的坑）
+
+分组倍率/RPM 的唯一读取来源是 `settings` 里的 `usergroup:<name>` 键（`auth.LoadUserGroup`、
+`GET /api/v1/site` 都读它，命中后进缓存）。`user_groups` 表只是后台编辑用的存储。
+
+因此在 MySQL 部署里必须显式把表物化成设置键：`migrations/0004_usergroup_settings` 用
+`INSERT IGNORE ... SELECT ... FROM user_groups` 完成（幂等、可回滚），并注意：
+
+- `is_default` 要 `CAST('true' AS JSON)`，否则 JSON 里是 `1/0`，`bool` 字段反序列化失败，
+  调用方会整行跳过 → 分组直接消失（`/api/v1/site` 就是这么静默丢分组的）；
+- 两处种子（`migrations/0002_seed` 的表数据、`openstore.seedGroups` 的 `gatehubctl seed`）
+  数值目前不一致，且 `install.sh` 从不调用 `seed` → 线上实际生效的是 0002 那套；改动前先对齐。
+
 ## 5. 控制面
 
 - 会话：JWT（15min）+ 刷新令牌（7d，轮换，重放即全端下线）。

@@ -6,12 +6,17 @@
 #        powershell -File tests/mysql-integration.ps1 -Dsn "gatehub:pass@tcp(127.0.0.1:3306)/gatehub_test?parseTime=true&loc=UTC&multiStatements=true"
 #   2) 本机有 Docker：脚本拉起临时 mysql:8.0 容器，跑完自动删除
 #        powershell -File tests/mysql-integration.ps1 -Docker
+#   3) 只有 WSL2（无 Docker、无 sudo）：用 tests/mysql-wsl.sh 起 127.0.0.1:3307 的一次性实例
+#        wsl -d Debian -e bash -lc 'bash /mnt/d/APIKK/tests/mysql-wsl.sh prepare'
+#        wsl -d Debian -e bash -lc 'bash /mnt/d/APIKK/tests/mysql-wsl.sh run'   # 另开终端常驻
+#        powershell -File tests/mysql-integration.ps1 -Dsn "gatehub:Gatehub_Test_1@tcp(127.0.0.1:3307)/gatehub_test?parseTime=true&loc=UTC&multiStatements=true"
 #
 # 覆盖：
-#   - gatehubctl migrate up / status（幂等重跑）
+#   - gatehubctl migrate up / status（幂等重跑；含 0004 的分组设置物化）
 #   - 真实仓储生命周期（用户/令牌/用量聚合/设置）集成测试
-#   - usage_logs 分区维护（补足未来月份、删除过期月份）
-#   - 对账可选能力（usage_hourly 与 usage_logs 口径一致）
+#   - 渠道模型显式价（channel_prices）：CRUD、未来价不生效、同模型同分组最高价
+#   - usage_logs 分区维护（补足未来月份、删除过期月份，且重复维护无副作用）
+#   - usergroup:* 设置键齐全（缺失会让分组倍率静默退化为 1.0、站点分组列表为空）
 param(
     [string]$Dsn = "",
     [switch]$Docker,
@@ -106,7 +111,7 @@ auth:
     [System.IO.File]::WriteAllText($cfg, $yaml, [System.Text.UTF8Encoding]::new($false))
     Ok "临时配置 $cfg"
 
-    Step "迁移 up（含 21 表 + usage_logs 分区）"
+    Step "迁移 up（23 表 + 4 个迁移 + usage_logs 分区）"
     & .\bin\gatehubctl.exe -config $cfg migrate up 2>&1 | ForEach-Object { Info $_ }
     if ($LASTEXITCODE -ne 0) { Bad "migrate up 失败"; exit 1 }
     Ok "migrate up 完成"
@@ -120,54 +125,13 @@ auth:
     & .\bin\gatehubctl.exe -config $cfg migrate status 2>&1 | ForEach-Object { Info $_ }
     Ok "status 可读"
 
-    Step "仓储集成测试（真实库）"
+    Step "仓储/迁移集成测试（真实库）"
     $env:GATEHUB_TEST_DSN = $Dsn
     & go test -tags=integration ./internal/store/mysql/ -count=1 -v 2>&1 |
         Where-Object { $_ -match "^(=== RUN|--- PASS|--- FAIL|ok|FAIL|PASS)" } |
         ForEach-Object { Info $_ }
     if ($LASTEXITCODE -ne 0) { Bad "集成测试失败" } else { Ok "集成测试通过" }
     Remove-Item Env:\GATEHUB_TEST_DSN -ErrorAction SilentlyContinue
-
-    Step "分区维护（补足未来月份）"
-    $partScript = @'
-package main
-
-import (
-	"context"
-	"fmt"
-	"os"
-
-	"github.com/gatehub/gatehub/internal/config"
-	"github.com/gatehub/gatehub/internal/store/mysql"
-)
-
-func main() {
-	cfg, err := config.Load(os.Args[1])
-	if err != nil {
-		fmt.Println("load:", err)
-		os.Exit(1)
-	}
-	st, err := mysql.Open(context.Background(), cfg)
-	if err != nil {
-		fmt.Println("open:", err)
-		os.Exit(1)
-	}
-	defer st.Close()
-	created, dropped, err := st.MaintainUsagePartitions(context.Background(), 3)
-	fmt.Printf("created=%v dropped=%v err=%v\n", created, dropped, err)
-	if err != nil {
-		os.Exit(1)
-	}
-
-}
-'@
-    $partDir = Join-Path $tmpDir "partcheck"
-    New-Item -ItemType Directory -Force -Path $partDir | Out-Null
-    $partFile = Join-Path $partDir "main.go"
-    [System.IO.File]::WriteAllText($partFile, $partScript, [System.Text.UTF8Encoding]::new($false))
-    $out = & go run $partFile $cfg 2>&1
-    $out | ForEach-Object { Info $_ }
-    if ($LASTEXITCODE -ne 0) { Bad "分区维护失败" } else { Ok "分区维护可执行" }
 }
 finally {
     if ($startedContainer) {

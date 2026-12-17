@@ -148,9 +148,11 @@ func TestIntegrationTokenAddUsed(t *testing.T) {
 		t.Fatalf("创建用户失败: %v", err)
 	}
 	tk := &model.Token{
-		UserID:     u.ID,
-		Name:       "it-token",
-		KeyPrefix:  "sk-it" + suffix,
+		UserID: u.ID,
+		Name:   "it-token",
+		// key_prefix 列是 VARCHAR(12)：真实前缀是 sk- + 8 位（11 字符），
+		// 这里同样限长，避免 fixture 本身违反 schema。
+		KeyPrefix:  fmt.Sprintf("sk-it%04d", time.Now().UnixNano()%10000),
 		KeyHash:    fmt.Sprintf("%064x", time.Now().UnixNano()),
 		Status:     model.TokenStatusActive,
 		QuotaLimit: 10_000,

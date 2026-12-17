@@ -51,6 +51,39 @@ pnpm lint (eslint)                    ✅ 0 error（22 条历史 prop-default wa
 - **站点同源托管（内嵌形态）**：二进制 11.63 MB 前端产物编入（`bin/gatehub.exe` 17.3 → 28.9 MB）；空 `static_dir` 启动后 `/` 42000 字节 200、`/admin/withdrawals` 5814 字节（与该页预渲染 shell 字节数一致）、`/console/tokens` 5586、`/no-such-page` 回退 `index.html` 200、`/missing.js` 404、`/_nuxt/<hash>.js` 6472 字节 200 且 `immutable` + `nosniff`、`/robots.txt` Range 请求 206 `bytes 0-9/313`、`/blog/*/_payload.json` `application/json`；`/api/v1/auth/login` 仍 200 JSON、`/v1/models` 仍 401 JSON。
 - **站点同源托管（外部目录形态，回归）**：`/`、`/pricing`、`/models/gpt-4o-mini`、`/docs/quickstart` 均 200 且标题正确；`/console/*`、`/admin/*` 为 SPA 壳；`/api/v1/health` 仍返回 JSON；缺失资源 404。
 
+### 2.1 真实 MySQL 验收（WSL2 + MySQL 8.0.28，2026-12-17）
+
+环境：Windows 11 + WSL2 Debian 13；MySQL 用官方 8.0.28 tarball 解包到 `~/mysqltest`，
+`libaio/libnuma` 也是 `dpkg -x` 解包到本地前缀（**不装系统包、不需要 sudo**），
+实例绑 `127.0.0.1:3307` + 独立 datadir + 独立 socket，随用随停。
+
+```
+gatehubctl migrate up（空库 gatehub_migrate）    ✅ 4 个迁移全部应用（0001→0004）
+gatehubctl migrate status                        ✅ 当前迁移版本: 4（重复 up 幂等）
+gatehubctl migrate down 1 / up                   ✅ 0004 可回滚可重放（分组键 4 → 0 → 4）
+tests/mysql-integration.ps1 -Dsn ...             ✅ 全绿（含新增的渠道价/分区/分组设置集成用例）
+go test -tags=integration ./internal/store/mysql ✅ 全部 PASS（23 表、utf8mb4_0900_ai_ci、channel_prices 4 个索引）
+数据面（store=mysql，真库）                       ✅ 渠道价命中扣 317 + X-GateHub-Price-Source=channel；
+                                                    重启进程后仍命中（证明读的是库不是内存）；
+                                                    删除后立刻回落全局价 368 + source=global；
+                                                    usage_logs 落库 prompt=128/completion=64/cache_read=32/cost=317/ratio_applied=1.0000
+管理端（store=mysql，真库）                       ✅ 渠道价 CRUD 200；未绑定分组 400 并指名分组；
+/admin/users/{uuid} 改额度                       ✅ 200，余额入账
+```
+
+真实库暴露并已修复的问题：
+
+1. `migrations/0002_seed` 只写了 `user_groups` 表，**没写** `settings` 里的 `usergroup:<name>` 键，
+   而 `auth.LoadUserGroup`、`/api/v1/site` 都只读后者 → MySQL 部署下 vip/svip/enterprise 的倍率与限速
+   全部静默退化为内置默认（倍率 1.0、RPM 60），站点分组列表为空，且没有任何报错。
+   已用 `0004_usergroup_settings` 以 `user_groups` 为唯一事实来源物化这些键（`INSERT IGNORE` 幂等、
+   布尔值用 `CAST('true' AS JSON)` 以免 `is_default` 反序列化失败导致整行被跳过）。
+2. `TestIntegrationTokenAddUsed` 的 fixture 用 `"sk-it"+12 位后缀`（17 字符）写 `key_prefix VARCHAR(12)`，
+   真实前缀是 `sk-` + 8 位（11 字符）→ 真实库上直接报 1406。已把 fixture 改成 11 字符。
+3. 三处分组种子数值不一致（`migrations/0002` / `openstore.seedGroups` / `mem` 内置表），
+   且 `install.sh` 从不调用 `gatehubctl seed` → 实际生效的是 0002 那套。**未改动数值**（属产品决策），
+   已记录，建议后续统一为单一真源。
+
 ## 3. 已完成模块
 
 | 模块 | 文件 | 测试 |
@@ -68,7 +101,7 @@ pnpm lint (eslint)                    ✅ 0 error（22 条历史 prop-default wa
 | 控制面 | `internal/httpapi/*`（含静态托管外部/内嵌双来源、2FA 守卫） | RBAC/参数/错误体/静态/守卫 |
 | 内嵌站点 | `internal/webui`（`//go:embed all:assets`） | 3（FS 形状 / 前缀剥离 / embed 前缀可读） |
 | 存储（内存） | `internal/store/mem/*` | 全量仓储与状态机 |
-| 存储（MySQL） | `internal/store/mysql/*` + `migrations/*` | 17 纯函数 + 5 集成（需 DSN）+ 分区计划 8 |
+| 存储（MySQL） | `internal/store/mysql/*` + `migrations/*` | 17 纯函数 + 9 集成（真实 MySQL 8.0.28 实测通过）+ 分区计划 8 |
 | 支付/分销 | `internal/payment`、`internal/affiliate` | 12 |
 | 对账 | `internal/reconcile` | 5 |
 | 装配 + 自动 TLS | `internal/app` | 6 |
@@ -77,7 +110,8 @@ pnpm lint (eslint)                    ✅ 0 error（22 条历史 prop-default wa
 | Worker | `cmd/worker` | — |
 | 前端 | `web/`（26 页面 + 16 ui 组件） | 构建通过（vue-tsc 24 既有类型告警，0 在新增页面） |
 | 前端设计系统（黑白工业风） | `web/app/assets/css/main.css`（唯一 token 真源） | `pnpm lint` 0 error；111 路由重建；内嵌站点实测 |
-| 渠道模型显式价 | `internal/cpricing` + `migrations/0003_channel_prices` + `/admin/channel-prices` | 4（Resolve/缓存/单位口径）+ 2（数据面端到端）+ 5（管理端 CRUD/绑定/越权） |
+| 渠道模型显式价 | `internal/cpricing` + `migrations/0003_channel_prices` + `/admin/channel-prices` | 4（Resolve/缓存/单位口径）+ 2（数据面端到端）+ 5（管理端 CRUD/绑定/越权）+ 2（真实 MySQL 仓储） |
+| 分组倍率落库（真实库修复） | `migrations/0004_usergroup_settings` | 1（真实 MySQL 上断言 4 个 `usergroup:*` 键可反序列化且 ratio>0） |
 
 ## 4. 本轮新增能力（相对上一里程碑）
 
