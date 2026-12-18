@@ -32,7 +32,9 @@ curl -fsSL https://raw.githubusercontent.com/xgp2012/APIKK/main/install.sh | sud
 ```
 
 脚本的落点：`/opt/gatehub/bin/gatehub`、`/etc/gatehub/{config.yaml,jwt.key,pepper.key,master.key}`、
-`/etc/systemd/system/gatehub.service`；先 `gatehub init`（建表 + 种子 + 管理员）再起服务，最后轮询 `/healthz`。
+`/etc/systemd/system/gatehub.service`，以及命令软链 `/usr/local/bin/gatehub`（所以 `sudo gatehub update` 开箱可用）；
+先 `gatehub init`（建表 + 种子 + 管理员）再起服务，最后轮询 `/healthz`。
+产物与校验和见 <https://github.com/xgp2012/APIKK/releases/latest>。
 
 **升级**（`gatehub update` 自带回滚，不要手工 `scp` 覆盖二进制）：
 

@@ -33,10 +33,12 @@ curl -fsSL https://raw.githubusercontent.com/xgp2012/APIKK/main/install.sh | sud
 脚本做五件事，全程 **SHA256 校验 + 失败自动回滚**，可反复重跑（幂等）：
 
 1. 按 `uname -m` 选产物，从 GitHub Release 下载 `gatehub_<ver>_linux_<arch>.tar.gz` 与 `SHA256SUMS`，**校验不通过一个字节都不落盘**；
-2. 装到 `/opt/gatehub/bin/gatehub`（上一版保留为 `gatehub.previous`），建系统用户 `gatehub`；
+2. 装到 `/opt/gatehub/bin/gatehub`（上一版保留为 `gatehub.previous`），建系统用户 `gatehub`，并把命令软链到 `/usr/local/bin/gatehub`；
 3. `gatehub init`：生成 `config.yaml` + 三个 32 字节密钥（`jwt.key` / `pepper.key` / `master.key`，均 0600）、跑内嵌迁移建表、写种子数据、建 root 管理员（密码只打印一次）；
 4. 写 `/etc/systemd/system/gatehub.service`（沙箱加固：`ProtectSystem=strict` + 单可写数据目录）、`enable --now`；
 5. 轮询 `/healthz`（≤30s）后打印访问地址与管理员信息。
+
+发布页：<https://github.com/xgp2012/APIKK/releases/latest>（每个版本附 `SHA256SUMS`，可 `sha256sum -c SHA256SUMS` 自行核验）。
 
 ```bash
 # 指定版本 / 域名 / 数据库（默认 store=mysql，必须给 DSN）

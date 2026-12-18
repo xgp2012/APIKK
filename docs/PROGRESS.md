@@ -151,6 +151,40 @@ bash install.sh --version 1.0.0-test --download-base http://127.0.0.1:8899/dl \
 5. `install.sh` 在 `--no-service` 非 root 场景仍创建系统用户、写 `/var/lib` → 改为按需创建，数据/日志目录落在安装目录内。
 6. Release 流水线里对 darwin/windows 产物执行 `-version` 必然失败（runner 是 Linux）→ 只在 linux/amd64 真跑，其余用体积 + version.txt 判定站点已内嵌。
 
+### 2.4 真实 GitHub 发布与安装（xgp2012/APIKK v1.0.0，2026-12-18）
+
+`main` 推到 https://github.com/xgp2012/APIKK，打 `v1.0.0` 触发 `release.yml`，产出 8 个附件：
+5 个平台的 tar.gz/zip（linux/amd64 11.3MB，站点已内嵌）+ `SHA256SUMS` + `install.sh` + `config.example.yaml`。
+安装与升级的公开入口：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xgp2012/APIKK/main/install.sh | sudo bash
+sudo gatehub update --check   # 之后随时自更新
+```
+
+| 断言 | 结果 |
+|---|---|
+| Actions CI（lint / vet / test / build / web） | ✅ 全绿（run 50317931488） |
+| Actions Release（前端 → 5 平台 → 打包 → `gh release create`） | ✅ 全绿（run 50318095034） |
+| Release 附件与 `SHA256SUMS` 对账 | ✅ API 的 digest 与本地重算一致（`gatehub_1.0.0_linux_amd64.tar.gz` = `a92c566d…`，`install.sh` = `c298aa2b…`） |
+| 已发布的 `install.sh` 真机安装 | ✅ WSL2 root + systemd + MySQL：版本 `1.0.0`、`web_embedded=true`、`/healthz` 200、root 登录 200、`/usr/local/bin/gatehub` 软链就绪 |
+| `gatehub update --check`（默认参数，真实 api.github.com） | ✅ 「已是最新版本：1.0.0」 |
+| `gatehub update`（无新版） | ✅ 退出码 0、二进制哈希不变、服务未被重启 |
+| `gatehub update --check --version v9.9.9` | ✅ 报错可读（Release 不存在），服务不受影响 |
+| 损坏 `SHA256SUMS` | ✅ `install.sh` 拒绝安装且不留半装目录 |
+
+真实发布过程中暴露并修掉的问题：
+
+1. **`gatehub update` 不带 `--api-base` 时必然失败**：`Run` 里直接构造 `Client` 绕过了 `NewClient` 的默认值，
+   请求 URL 变成 `/repos/...`（`unsupported protocol scheme ""`）——即用户最常用的命令 100% 报错。
+   改为走 `NewClient`，补回归测试 `TestRunDefaultsToPublicAPI`。单测里都显式传了 `APIBase`，所以只有真机能发现。
+2. `web/package.json` 的 `pnpm` 字段在 pnpm 11 已失效 → 构建脚本白名单要写进 `web/pnpm-workspace.yaml` 的 `allowBuilds`；
+   漏掉 `vue-demi` 会让 CI 的 `pnpm install --frozen-lockfile` 以 `ERR_PNPM_IGNORED_BUILDS` 失败（本地因 node_modules 已存在而看不出来）。
+3. `release.yml` 直接执行 `./scripts/web-embed.sh` 在 runner 上 Permission denied（仓库里是 100644）→ 改 `bash ./scripts/web-embed.sh`，并把脚本置为 100755。
+4. 打包步骤在子 shell `cd stage` 后用 `../../dist` 越界到 workspace 之外，`tar: Cannot open` → 先算绝对 `DIST_DIR`，并 `rm -rf stage` 保证可重跑。
+5. go.mod 要求 `go 1.27.1`，而 CI 的 `GO_VERSION=1.24` 导致每次构建都额外下载 toolchain（日志里一堆 tar 报错）→ 版本对齐。
+6. `install.sh` 原来只提示 `sudo gatehub update`，但二进制不在 PATH 上 → 安装时软链 `/usr/local/bin/gatehub`（systemd 的 `ExecStart` 仍指向真实路径）。
+
 ## 3. 已完成模块
 
 | 模块 | 文件 | 测试 |
@@ -218,9 +252,9 @@ bash install.sh --version 1.0.0-test --download-base http://127.0.0.1:8899/dl \
 | 项 | 优先级 | 说明 |
 |---|---|---|
 | 真实 MySQL/Redis 集成 | P0 | 本机无实例；`tests/mysql-integration.ps1 -Docker` 与 `GATEHUB_TEST_DSN` 已就绪，需在有 Docker 的机器跑一次 |
-| install.sh 真机验证 | ✅ 已完成 | 根目录 `install.sh` 已在 WSL2（root + systemd + 真实 MySQL 8.0.28）实测：安装/升级/回滚/幂等重装 10/10 断言通过（见 2.3）；`deploy/install.sh`（full/cluster）仍只做过 `--dry-run` |
-| 首次 GitHub Release | P0 | 需要 push `main` + `v*` tag 触发 `release.yml`；本机 DNS 被污染（github.com/api.github.com → 127.0.0.1），已确认直连 IP 可用，推送需走代理或 hosts 覆盖 |
-| 国内下载加速 | P1 | `install.sh` / `gatehub update` 均支持 `--download-base` 与 `--api-base`，但还没有官方镜像站；CN 直连 GitHub Release 可能很慢 |
+| install.sh 真机验证 | ✅ 已完成 | 根目录 `install.sh` 已在 WSL2（root + systemd + 真实 MySQL 8.0.28）实测：安装/升级/回滚/幂等重装 10/10 断言通过（见 2.3）；并用**已发布的产物**再验一次（见 2.4）；`deploy/install.sh`（full/cluster）仍只做过 `--dry-run` |
+| 首次 GitHub Release | ✅ 已完成 | https://github.com/xgp2012/APIKK/releases/tag/v1.0.0 —— 5 平台产物 + `SHA256SUMS` + `install.sh` + `config.example.yaml` 共 8 个附件，CI 与 Release 流水线均绿（见 2.4） |
+| 国内下载加速 | P1 | `install.sh` / `gatehub update` 均支持 `--download-base` 与 `--api-base`，但还没有官方镜像站；CN 直连 GitHub Release 可能很慢（本次实测 CDN 约 20KB/s） |
 | 自更新回滚的迁移回滚 | P2 | 目前回滚只换二进制（迁移按 expand/contract 向前兼容），若发布了不兼容迁移需配合 `migrate down`，尚未自动化 |
 | 通知中心持久化 | P1 | `store.NotificationRepo` 未在契约中，当前仅返回站点公告 |
 | 用量导出 CSV | ✅ 已完成 | `GET /usage/export`、`GET /admin/usage/export`；前端按钮已接真实下载 |
