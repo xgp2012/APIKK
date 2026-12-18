@@ -161,14 +161,16 @@ jobs:
           set -euo pipefail
           NAME="gatehub_${VERSION}_${GOOS}_${GOARCH}"
           STAGE="stage/${NAME}"
+          DIST_DIR="$(pwd)/dist"          # 绝对路径：子 shell 里 cd 之后不会算错
+          rm -rf stage
           mkdir -p "${STAGE}"
           cp dist/version.txt README.md config.example.yaml "${STAGE}/"
           if [ "${GOOS}" = "windows" ]; then
             cp dist/gatehub.exe "${STAGE}/"
-            (cd stage && zip -qr "../../dist/${NAME}.zip" "${NAME}")
+            (cd stage && zip -qr "${DIST_DIR}/${NAME}.zip" "${NAME}")
           else
             cp dist/gatehub "${STAGE}/"
-            (cd stage && tar -czf "../../dist/${NAME}.tar.gz" "${NAME}")
+            (cd stage && tar -czf "${DIST_DIR}/${NAME}.tar.gz" "${NAME}")
           fi
           rm -rf stage
           ls -l dist/
