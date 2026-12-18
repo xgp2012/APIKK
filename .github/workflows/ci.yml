@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------------------
+﻿# ---------------------------------------------------------------------------
 # GateHub CI（plan 17 测试策略 / 22 节 M0 验收）
 #
 #   lint    gofmt -l 检查 + go vet
@@ -128,7 +128,7 @@ jobs:
         continue-on-error: true
         with:
           name: web-output
-          path: ${{ github.workspace }}/web/.output
+          path: ${{ github.workspace }}/web/.output/public
 
       - name: 同步前端产物进二进制
         run: |
@@ -198,7 +198,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: web-output
-          path: ${{ github.workspace }}/web/.output
+          path: ${{ github.workspace }}/web/.output/public   # .output 是隐藏目录，v4 默认不打包
           if-no-files-found: error   # 上传不到文件要显式失败，别再静默跳过
           retention-days: 7
 
@@ -221,7 +221,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: web-output
-          path: ${{ github.workspace }}/web/.output
+          path: ${{ github.workspace }}/web/.output/public
 
       - name: 运行 scripts/e2e-install.sh
         env:
