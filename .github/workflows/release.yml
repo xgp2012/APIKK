@@ -63,6 +63,8 @@ jobs:
         working-directory: web
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          NUXT_PUBLIC_SITE_URL: https://www.example.com
+          NITRO_PRESET: node-server
         run: pnpm build
 
       - name: 校验产物存在
