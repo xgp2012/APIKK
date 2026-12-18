@@ -60,7 +60,7 @@ usage() {
   --install-dir DIR    程序目录（默认 /opt/gatehub）
   --config-dir DIR     配置与密钥目录（默认 /etc/gatehub）
   --service NAME       systemd 服务名（默认 gatehub）
-  --no-service         只装二进制与配置，不创建/启动 systemd 服务
+  --no-service         只装二进制与配置，不创建/启动 systemd 服务（也不建 /usr/local/bin 软链）
   --http               站点链接强制 http（默认公网 https）
   --force-config       覆盖已存在的 config.yaml（密钥仍保留）
   --api-base URL       GitHub API 根（镜像/离线测试）
@@ -244,6 +244,14 @@ install_binary() {
   fi
 }
 
+link_command() {
+  # 让 `gatehub update` 这类命令直接可用（systemd 的 ExecStart 仍用真实路径）
+  [ "$(id -u)" -eq 0 ] || return 0
+  [ "${WITH_SERVICE}" -eq 1 ] || return 0
+  log "建立命令软链 /usr/local/bin/gatehub"
+  run ln -sfn "${BIN}" /usr/local/bin/gatehub
+}
+
 init_config() {
   local args=(init --dir "${CONFIG_DIR}" --domain "${DOMAIN}" --addr "${ADDR}"
               --store "${STORE}" --admin-user "${ADMIN_USER}")
@@ -365,6 +373,7 @@ fi
 
 ensure_service_user
 install_binary "${TMP}/gatehub"
+link_command
 init_config
 
 if [ "${WITH_SERVICE}" -eq 1 ]; then
@@ -410,5 +419,6 @@ GateHub 安装完成
              sudo gatehub update           # 校验 SHA256 → 迁移 → 重启，失败自动回滚
   卸载       systemctl disable --now ${SERVICE_NAME}
              rm -rf ${INSTALL_DIR} ${CONFIG_DIR} /etc/systemd/system/${SERVICE_NAME}.service
+             rm -f /usr/local/bin/gatehub
 ===========================================================================
 EOF
