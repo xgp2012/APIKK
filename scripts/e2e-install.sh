@@ -38,6 +38,12 @@ die()  { printf '✘ %s\n' "$*" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || skip "本机没有 docker"
 
 log "构建 linux/amd64 二进制"
+if [ -f "$REPO_ROOT/web/.output/public/index.html" ]; then
+  ( cd "$REPO_ROOT" && bash ./scripts/web-embed.sh >/dev/null ) || die "内嵌前端产物失败"
+  ok "已把站点同步进 internal/webui/assets"
+else
+  die "缺少 web/.output/public（CI 由 web 作业的 artifact 提供；本地先 cd web && pnpm build）"
+fi
 (
   cd "$REPO_ROOT"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \

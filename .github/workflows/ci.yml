@@ -202,13 +202,13 @@ jobs:
           retention-days: 7
 
   # -------------------------------------------------------------------------
-  # 一键安装 e2e（debian:12 容器，可选）
+  # 一键安装 e2e（debian:12 容器）
   # -------------------------------------------------------------------------
   e2e-install:
     name: e2e-install（debian:12 冒烟）
     runs-on: ubuntu-latest
     continue-on-error: true
-    needs: [build]
+    needs: [build, web]
     steps:
       - uses: actions/checkout@v4
 
@@ -216,6 +216,12 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
+
+      - name: 取前端产物（e2e 用真实发布形态：站点内嵌）
+        uses: actions/download-artifact@v4
+        with:
+          name: web-output
+          path: web/.output
 
       - name: 运行 scripts/e2e-install.sh
         env:
