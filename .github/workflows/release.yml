@@ -28,7 +28,7 @@ permissions:
 env:
   # pnpm 11 要求 Node >= 22.13；Nuxt 4 要求 ^20.19 || >=22.12
   NODE_VERSION: "22"
-  GO_VERSION: "1.24"
+  GO_VERSION: "1.27.1"
   PNPM_VERSION: "11"
 
 concurrency:
@@ -126,7 +126,7 @@ jobs:
           echo "commit=${GITHUB_SHA::12}" >> "${GITHUB_OUTPUT}"
 
       - name: 内嵌前端产物
-        run: ./scripts/web-embed.sh
+        run: bash ./scripts/web-embed.sh
 
       - name: 编译（CGO_ENABLED=0 静态二进制）
         env:

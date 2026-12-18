@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  GO_VERSION: "1.24"
+  GO_VERSION: "1.27.1"
   NODE_VERSION: "22"
   PNPM_VERSION: "11"
 
@@ -133,7 +133,7 @@ jobs:
       - name: 同步前端产物进二进制
         run: |
           set -euo pipefail
-          if ./scripts/web-embed.sh; then
+          if bash ./scripts/web-embed.sh; then
             echo "已内嵌前端产物"
           else
             echo "::warning::未取到前端产物，本次构建只提供 API（web job 失败或未产出 .output/public）"
