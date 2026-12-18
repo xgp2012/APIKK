@@ -184,6 +184,13 @@ sudo gatehub update --check   # 之后随时自更新
 4. 打包步骤在子 shell `cd stage` 后用 `../../dist` 越界到 workspace 之外，`tar: Cannot open` → 先算绝对 `DIST_DIR`，并 `rm -rf stage` 保证可重跑。
 5. go.mod 要求 `go 1.27.1`，而 CI 的 `GO_VERSION=1.24` 导致每次构建都额外下载 toolchain（日志里一堆 tar 报错）→ 版本对齐。
 6. `install.sh` 原来只提示 `sudo gatehub update`，但二进制不在 PATH 上 → 安装时软链 `/usr/local/bin/gatehub`（systemd 的 `ExecStart` 仍指向真实路径）。
+7. `upload-artifact@v4` **默认不打包隐藏文件**，而 Nuxt 产物在 `.output`（隐藏目录）→ CI 的上传步骤静默跳过（step 仍 success）；
+   改为传 `web/.output/public` 并加 `if-no-files-found: error`，让这类失败立刻显形。
+8. CI 的 `web` 作业曾用 job 级 `defaults.run.working-directory: web` + `continue-on-error: true`：
+   前者让 `uses` 步骤的路径解析一起偏移（`web/web/.output`），后者把真实失败掩盖成「整体 success」。
+   现在改为每个 `run` 步骤显式 `working-directory`，并且 web / e2e 都必须绿。
+9. CI 新增 `e2e-install`（debian:12 容器）真的跑一遍一条命令安装：`--dry-run` 不落盘 → 内嵌站点二进制装进容器 →
+   断言 config/三密钥 0600、`/healthz`、首页 HTML、幂等重装密钥不变、`gatehub update --check` 打真实 API。现在为 CI 必过项。
 
 ## 3. 已完成模块
 
