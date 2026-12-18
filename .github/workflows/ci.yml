@@ -4,8 +4,8 @@
 #   lint    gofmt -l 检查 + go vet
 #   test    go test ./... -coverprofile + 覆盖率摘要（quota/billing/payment 目标 ≥85%）
 #   build   GOOS=linux × GOARCH=amd64/arm64 三轮，各产 3 个静态二进制
-#   web     pnpm install + pnpm build（前端稳定前 continue-on-error）
-#   e2e     scripts/e2e-install.sh（debian:12 容器冒烟，可选）
+#   web     pnpm install + pnpm build（要求绿）
+#   e2e     scripts/e2e-install.sh（debian:12 容器里真装一遍，含内嵌站点）
 #
 # 约定：所有 Action 固定到主版本 tag；发布签名只在 tag 触发的受保护 workflow 中做（plan 14.9）。
 # ---------------------------------------------------------------------------
@@ -163,12 +163,11 @@ jobs:
           retention-days: 7
 
   # -------------------------------------------------------------------------
-  # 前端（Nuxt）：镜像构建稳定前允许失败
+  # 前端（Nuxt）：失败必须让 CI 变红（曾被 continue-on-error 掩盖过一次）
   # -------------------------------------------------------------------------
   web:
     name: web（pnpm install + pnpm build）
     runs-on: ubuntu-latest
-    continue-on-error: true
     defaults:
       run:
         working-directory: web
@@ -198,7 +197,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: web-output
-          path: web/.output/
+          path: web/.output          # 目录路径（不带尾部斜杠，v4 对尾斜杠匹配不稳）
+          if-no-files-found: error   # 上传不到文件要显式失败，别再静默跳过
           retention-days: 7
 
   # -------------------------------------------------------------------------
@@ -207,7 +207,6 @@ jobs:
   e2e-install:
     name: e2e-install（debian:12 冒烟）
     runs-on: ubuntu-latest
-    continue-on-error: true
     needs: [build, web]
     steps:
       - uses: actions/checkout@v4
