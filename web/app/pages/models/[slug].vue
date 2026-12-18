@@ -50,9 +50,9 @@ const priceRows = computed(() => {
 })
 
 useSeoMeta({
-  title: `${current.name} API 价格与接入 - GateHub`,
+  title: `${current.name} API 价格与接入`,
   description: `${current.name}（${current.vendor}）API：上下文 ${contextLabel}、单次最大输出 ${outLimit}，输入 ${formatYuanPerMillion(current.priceInput)} 元/百万 tokens、输出 ${formatYuanPerMillion(current.priceOutput)} 元/百万 tokens。支持 ${current.capabilities.join('、')}，OpenAI 兼容，改 baseURL 即可调用。`,
-  ogTitle: `${current.name} API · GateHub`,
+  ogTitle: `${current.name} API`,
   ogDescription: current.seoDesc,
   ogType: 'article',
   twitterCard: 'summary_large_image',

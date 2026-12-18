@@ -1874,6 +1874,12 @@ func (s *Server) handleAdminPatchSettings(w http.ResponseWriter, r *http.Request
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	// 品牌类键做结构校验：图片地址只允许 http(s) 或站内路径、标题模板必须带占位符、
+	// 社交链接必须是合法 JSON 数组。校验放在审计之前——写坏的品牌值会直接影响线上页面。
+	if err := validateBrandingSettings(updates); err != nil {
+		writeError(w, err)
+		return
+	}
 	// 审计先行：改设置属高危（可改支付/返佣比例），失败即拒绝。
 	detail := map[string]any{"keys": keys}
 	for _, k := range keys {

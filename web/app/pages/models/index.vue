@@ -12,6 +12,7 @@ const route = useRoute()
 
 // 价格更新时间属运行时数据（GET /api/v1/site），拿不到显示「—」
 const { facts } = useSiteFacts()
+const { name: brandName } = useSiteBranding()
 const updatedAt = computed(() => {
   const iso = facts.value?.pricing.updated_at
   return iso ? iso.slice(0, 10) : null
@@ -70,9 +71,9 @@ function reset() {
 }
 
 useSeoMeta({
-  title: '模型目录 · GateHub 支持的大模型与价格',
-  description: `GateHub 当前提供 ${CATALOG.length} 个公开模型（${CATALOG.map(m => m.name).join('、')}），全部 OpenAI 兼容，价格与上下文长度一页对比。`,
-  ogTitle: 'GateHub 模型目录',
+  title: '模型目录 · 支持的大模型与价格',
+  description: `当前提供 ${CATALOG.length} 个公开模型（${CATALOG.map(m => m.name).join('、')}），全部 OpenAI 兼容，价格与上下文长度一页对比。`,
+  ogTitle: '模型目录',
   ogDescription: '多厂商模型的价格、上下文与能力标签对比。',
   ogType: 'website',
 })
@@ -83,7 +84,7 @@ useHead({
     jsonLdScript({
       '@context': 'https://schema.org',
       '@type': 'ItemList',
-      name: 'GateHub 模型目录',
+      name: `${brandName.value} 模型目录`,
       numberOfItems: models.value.length,
       itemListElement: models.value.map((model, index) => ({
         '@type': 'ListItem',

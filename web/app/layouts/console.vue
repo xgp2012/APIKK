@@ -8,6 +8,7 @@
 const route = useRoute()
 const auth = useAuth()
 const { isDark, toggle } = useTheme()
+const { name: brandName } = useSiteBranding()
 const drawerOpen = ref(false)
 
 const nav = [
@@ -46,8 +47,8 @@ onMounted(() => {
     >
       <div class="flex h-14 items-center justify-between border-b border-border px-4">
         <NuxtLink to="/" class="flex items-center gap-2">
-          <span class="flex size-6 items-center justify-center rounded-[var(--radius-sm)] bg-ink text-[13px] font-bold text-paper">G</span>
-          <span class="text-sm font-semibold tracking-tight text-text">GateHub</span>
+          <UiSiteLogo />
+          <span class="text-sm font-semibold tracking-tight text-text">{{ brandName }}</span>
           <UiBadge tone="neutral">控制台</UiBadge>
         </NuxtLink>
         <button

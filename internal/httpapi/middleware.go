@@ -139,7 +139,11 @@ func isJSONContentType(ct string) bool {
 	return ct == "application/json" || strings.HasSuffix(ct, "+json")
 }
 
-// requireJSONBody 写操作强制 JSON 请求体（易支付回调除外）。
+// siteAssetUploadPrefix 站点素材上传路径：以原始图片字节为 body（image/png 等），
+// 是全站除易支付回调之外唯一的「非 JSON 写入口」。鉴权与 CORS 仍然照常生效。
+const siteAssetUploadPrefix = "/api/v1/admin/site/assets/"
+
+// requireJSONBody 写操作强制 JSON 请求体（易支付回调、站点素材上传除外）。
 // 无请求体的 POST/PUT/PATCH（如 /tokens/{id}/rotate）放行：它们没有可解析的 body，
 // 跨站伪造由 CORS/Origin 校验与 Bearer 鉴权拦截（浏览器表单无法发出「无 body 的跨站 POST」）。
 // DELETE 不强制：chi 的 DELETE 路由通常无请求体（若有请求体，decodeJSON 仍按 JSON 解析）。
@@ -149,6 +153,9 @@ func requireJSONBody(next http.Handler) http.Handler {
 		case http.MethodPost, http.MethodPut, http.MethodPatch:
 			if strings.EqualFold(r.URL.Path, epayNotifyPath) {
 				break // 易支付回调是 form-urlencoded 纯文本协议
+			}
+			if strings.HasPrefix(r.URL.Path, siteAssetUploadPrefix) {
+				break // 站点素材上传的 body 就是图片字节
 			}
 			if r.ContentLength == 0 && strings.TrimSpace(r.Header.Get("Content-Type")) == "" {
 				break // 无 body 的写操作

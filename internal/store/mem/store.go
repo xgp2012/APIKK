@@ -24,6 +24,7 @@ import (
 	"github.com/gatehub/gatehub/internal/config"
 	"github.com/gatehub/gatehub/internal/cpricing"
 	"github.com/gatehub/gatehub/internal/model"
+	"github.com/gatehub/gatehub/internal/siteassets"
 	"github.com/gatehub/gatehub/internal/store"
 )
 
@@ -86,6 +87,9 @@ type Store struct {
 	// 唯一键 (channel_id, model_slug, group, effective_from)。
 	channelPrices map[uint64]*cpricing.Price
 
+	// siteAssets 站点自定义素材（logo/favicon/og）；主键 = 槽位，每个槽位一张。
+	siteAssets map[siteassets.Kind]*siteassets.Asset
+
 	// usage_logs 追加式存储；hourly 为小时聚合表。
 	usage  []*model.UsageLog
 	hourly map[hourlyKey]*model.UsageSummary
@@ -118,6 +122,7 @@ type Store struct {
 	modelsRepo       *modelRepo
 	pricingRepo      *pricingRepo
 	channelPriceRepo *channelPriceRepo
+	siteAssetRepo    *siteAssetRepo
 	usageRepo        *usageRepo
 	holdsRepo        *holdRepo
 	ordersRepo       *orderRepo
@@ -172,6 +177,7 @@ func newStore(cfg *config.Config) *Store {
 		pricing: make(map[uint64]*model.ModelPricing),
 
 		channelPrices: make(map[uint64]*cpricing.Price),
+		siteAssets:    make(map[siteassets.Kind]*siteassets.Asset),
 
 		usage:  make([]*model.UsageLog, 0, 64),
 		hourly: make(map[hourlyKey]*model.UsageSummary),
@@ -199,6 +205,7 @@ func newStore(cfg *config.Config) *Store {
 	s.modelsRepo = &modelRepo{s: s}
 	s.pricingRepo = &pricingRepo{s: s}
 	s.channelPriceRepo = &channelPriceRepo{s: s}
+	s.siteAssetRepo = &siteAssetRepo{s: s}
 	s.usageRepo = &usageRepo{s: s}
 	s.holdsRepo = &holdRepo{s: s}
 	s.ordersRepo = &orderRepo{s: s}

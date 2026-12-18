@@ -769,6 +769,25 @@ func TestSettingsAndAudits(t *testing.T) {
 		t.Fatalf("All 返回 %d 项, %v", len(all), err)
 	}
 
+	// 与 MySQL 语义对齐：JSON 字符串读出来是「内层文本」，不是带引号的 JSON 文本。
+	// 控制面 PATCH /admin/settings 就是这么写的（settings.v 是 JSON 列）。
+	if err := st.Settings().Set(ctx, "site:title", `"Acme · {page}"`); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if v, err := st.Settings().Get(ctx, "site:title"); err != nil || v != "Acme · {page}" {
+		t.Fatalf("JSON 字符串应展开为内层文本，实际 %q, %v", v, err)
+	}
+	if all, _ := st.Settings().All(ctx); all["site:title"] != "Acme · {page}" {
+		t.Fatalf("All 也应展开 JSON 字符串，实际 %q", all["site:title"])
+	}
+	// 非字符串 JSON（对象/数组）保持紧凑文本，交给调用方自行解析。
+	if err := st.Settings().Set(ctx, "usergroup:x", `{"ratio":1.5,"rpm_limit":600}`); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if v, err := st.Settings().Get(ctx, "usergroup:x"); err != nil || v != `{"ratio":1.5,"rpm_limit":600}` {
+		t.Fatalf("JSON 对象不应被改写，实际 %q, %v", v, err)
+	}
+
 	// 审计只追加，按时间倒序
 	for i := 0; i < 3; i++ {
 		if err := st.Audits().Append(ctx, &model.AuditLog{Action: fmt.Sprintf("act-%d", i), Target: "t"}); err != nil {

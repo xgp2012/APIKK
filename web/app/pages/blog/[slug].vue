@@ -16,9 +16,10 @@ if (!post.value) {
 
 const postTitle = computed(() => post.value?.title ?? '博客')
 const postDesc = computed(() => post.value?.description ?? '')
+const { name: brandName } = useSiteBranding()
 
 useSeoMeta({
-  title: `${postTitle.value} · GateHub 博客`,
+  title: postTitle.value,
   description: postDesc.value,
   ogTitle: postTitle.value,
   ogDescription: postDesc.value,
@@ -36,7 +37,7 @@ useHead({
       description: postDesc.value,
       datePublished: post.value?.date,
       url: `${siteUrl}${route.path}`,
-      author: { '@type': 'Organization', name: 'GateHub' },
+      author: { '@type': 'Organization', name: brandName.value },
     }),
     jsonLdScript(breadcrumbLd([
       { name: '首页', url: `${siteUrl}/` },

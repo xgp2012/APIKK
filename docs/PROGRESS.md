@@ -17,6 +17,7 @@
 | M3.6 视觉重构（黑白工业风） | ✅ | 设计 token 改为纯黑白 + 单一危险红；零圆角、零渐变、零柔光；首页改「规格牌 + 终端样例 + 工程图规格条」；重建 0 错误 |
 | M3.7 营销页真实数据 | ✅ | 新增公开 `GET /api/v1/site`（网关自身、取自目录/定价/分组设置）；首页与价格页不再有任何前端常量，加载中「—」、失败「实时数据不可用」；目录快照裁到真实 6 个模型 |
 | M3.8 渠道模型显式价 | ✅ | 新表 `channel_prices`（渠道 × 模型 × 单一分组）；命中后**不乘任何倍率**，未命中回落全局价 × 倍率；管理端 `/admin/channel-prices` + 渠道详情页 / 定价页两处入口；实机验证 317（渠道价）→ 删除后 368（全局价） |
+| M3.9 站点自定义（品牌） | ✅ | `GET /api/v1/site` 增 `branding`（站名/标题模板/Logo/Favicon/OG/页脚/备案/客服邮箱/社交链接）；新表 `site_assets` 存上传素材（`POST/DELETE /admin/site/assets/{kind}`，公开 `GET /api/v1/site/assets/{kind}` 长缓存）；前端 `useSiteBranding` + 全站 `titleTemplate`（页面不再写死站名）；后台「品牌与站点」结构化面板（上传/预览/实时标题预览） |
 | M4 部署资产 | ✅（未真机执行） | install.sh（13 步幂等 + 前端产物获取）、systemd、Caddy/nginx、Docker、CI、runbook |
 | M5 稳定性/对账 | ✅ | worker：超时关单（1min）、每小时对账（1h）、usage_logs 分区维护（24h），cache 租约单实例 |
 | M6 多机线性度 | ⬜ | 需真实 MySQL/Redis 与压测环境 |
@@ -84,6 +85,36 @@ go test -tags=integration ./internal/store/mysql ✅ 全部 PASS（23 表、utf8
    且 `install.sh` 从不调用 `gatehubctl seed` → 实际生效的是 0002 那套。**未改动数值**（属产品决策），
    已记录，建议后续统一为单一真源。
 
+### 2.2 站点素材与品牌（同一套 WSL MySQL，2026-12-18）
+
+```
+gatehubctl -config tmp/config-migrate-test.yaml migrate up  ✅ 应用 0005_site_assets（先前 0001→0004）
+go test -tags=integration ./internal/store/mysql            ✅ 全绿（含 TestIntegrationSiteAssetsCRUD：
+                                                              Put 覆盖同槽位仍 1 行 / List 不回字节 /
+                                                              Delete 后 ErrNoRows；TestIntegrationSettingsJSONStringUnwrap）
+真机 HTTP（memory，127.0.0.1:8420）                          ✅ POST /admin/site/assets/logo 200（image/png, 1797B）
+                                                              → GET /api/v1/site.branding.logo_source=asset
+                                                              → GET 素材 URL：200 / ETag / immutable / nosniff
+                                                              → If-None-Match 命中 304
+                                                             ✅ PATCH /admin/settings 写品牌 7 键 → branding 立即反映
+                                                              （名称/模板/页脚 {site}{year} 展开/备案/邮箱/社交）
+                                                             ✅ 拒绝路径：标题模板缺占位符 400、javascript: 外链 400、
+                                                              SVG 400（提示不接受 SVG）、超 512KB 400、未鉴权 401
+预渲染产物                                                  ✅ /pricing 的 <title> = 「价格 · 计费说明 · GateHub」
+                                                              （构建期占位名），hydrate 后由 branding 覆盖为真实站名
+```
+
+第 2.1/2.2 节暴露的跨后端语义差异（已修）：
+
+4. **设置值在两种后端上语义不一致**：控制面 `PATCH /admin/settings` 把纯文本按 JSON 字符串存
+   （`settings.v` 是 JSON 列），MySQL 侧 `jsonValueOut` 读取时展开为内层文本，而内存侧原样返回
+   `"Acme"`（带引号）→ lite 模式下站点名/页脚会带着引号显示。已让 `store/mem.settingValueOut`
+   与 MySQL 对齐（字符串展开、对象/数组保持 JSON 文本），`buildBranding` 再兜一层兼容历史数据。
+5. `internal/usage/TestSinkCloseDrains` 在全量并发跑包时出现过一次偶发失败（`Close` 后已入队 5 条
+   读到 0 条；单包连跑 50 次 + `-race` 未复现）。疑为关闭瞬时序问题（`Enqueue`/`Close`/`Run`
+   竞态），**尚未修复**，已记入遗留项；用量是钱相关路径，建议后续单独复现并加锁或改为 close-then-drain
+   由 Run 单协程负责。
+
 ## 3. 已完成模块
 
 | 模块 | 文件 | 测试 |
@@ -100,6 +131,7 @@ go test -tags=integration ./internal/store/mysql ✅ 全部 PASS（23 表、utf8
 | 数据面 | `internal/proxy` + `quota` + `routing` + `usage` | 29 |
 | 控制面 | `internal/httpapi/*`（含静态托管外部/内嵌双来源、2FA 守卫） | RBAC/参数/错误体/静态/守卫 |
 | 内嵌站点 | `internal/webui`（`//go:embed all:assets`） | 3（FS 形状 / 前缀剥离 / embed 前缀可读） |
+| 站点自定义素材 | `internal/siteassets`（魔数校验/大小上限/槽位语义） | 3（位图白名单、拒绝 SVG/ICO 限定、版本化 URL） |
 | 存储（内存） | `internal/store/mem/*` | 全量仓储与状态机 |
 | 存储（MySQL） | `internal/store/mysql/*` + `migrations/*` | 17 纯函数 + 9 集成（真实 MySQL 8.0.28 实测通过）+ 分区计划 8 |
 | 支付/分销 | `internal/payment`、`internal/affiliate` | 12 |
@@ -129,6 +161,7 @@ go test -tags=integration ./internal/store/mysql ✅ 全部 PASS（23 表、utf8
 10. **验收脚本**：新增 `tests/e2e-commerce.ps1`、`tests/mysql-integration.ps1`（`-Docker` 或 `-Dsn`）、`dev.ps1 smoke`。
 11. **前后端不分离（本轮）**：新增 `internal/webui`（`//go:embed all:assets` 编入 Nuxt 产物）+ `scripts/web-embed.{ps1,sh}` 同步脚本 + `make web-embed` / `dev.ps1 embed`；`Server.mountStaticSite` 支持内嵌来源并保留 `static_dir` 覆盖与自动回退；`gatehub -version` 输出 `web_embedded=true|false`，`install.sh` 据此跳过 web 包下载并把 `static_dir` 置空；Docker/CI 增加产物同步步骤（`dockerignore` 瘦身上下文）。交付形态变为「一个可执行文件 + 一个端口」。
 12. **前端视觉重构为黑白工业风**：`main.css` 重写为唯一 token 真源——纸白/墨黑双色 + 单一危险红（`#B3261E`，仅错误与危险操作）、零圆角、零渐变、零柔光；层级改由 1px 硬线、反相块（`.plate`）与硬偏移块影（浮层）表达。组件层：Button 实心墨块悬停整块反相、Badge 用「反相/实线/虚线描边」区分状态、Table 表头 ink 下划线 + 行用软分隔、Input 去柔光 focus ring 交回全局 2px ink outline、Skeleton 改静态灰块+1px 描边。布局层：三套布局去掉 `backdrop-blur`，管理后台侧栏固定纯黑（操作台意象），控制台/后台激活项为反相铭牌。首页改为「顶栏规格牌 → 主张 + 终端请求样例 → 四格工程图规格条 → 整块分格能力面板 → 非对称 CTA」。图表折线去平滑、走线性。
+13. **站点自定义（品牌）**：新增 `site_assets` 表与 `internal/siteassets`（PNG/JPEG/WebP/ICO、拒 SVG、≤512KB、魔数判定），公开 `GET /api/v1/site/assets/{kind}` 走内容哈希 + immutable + ETag，管理端 POST/DELETE 全程审计；`/api/v1/site` 增 `branding`（站名/标题模板/页脚/备案/客服邮箱/社交/Logo/Favicon/OG，上传优先于外链）；前端新增 `useSiteBranding`，站点名统一由 `app.vue` 的 `titleTemplate` 拼接、页面标题不再写死品牌，三套布局的 Logo/页脚全部改读运行时品牌，后台「品牌与站点」面板支持上传、预览与标题实时预览。
 
 ## 5. 关键约束（对所有后续改动）
 
@@ -155,6 +188,8 @@ go test -tags=integration ./internal/store/mysql ✅ 全部 PASS（23 表、utf8
 | 多设备会话管理 | P2 | 后端无接口 |
 | 压测报告 | P2 | k6 脚本就绪 |
 | 前端类型存量告警 | P2 | `vue-tsc` 全库 24 个既有错误（echarts `CanvasRenderer`、JSON-LD `useHead`、`nuxt.config` 的 `process`/i18n 选项），新增页面 0 错误，不影响构建 |
+| 用量 sink 关闭竞态 | P1 | `TestSinkCloseDrains` 偶发「Close 后 0 条落库」（见 §2.2 第 5 条）；需复现后改成单协程 drain 或加锁 |
+| 站点品牌进静态 HTML | P2 | 预渲染产物里的 `<title>`/favicon 仍是构建期占位值，hydrate 后才换；如需爬虫/首屏即正确，需网关在托管 HTML 时做「品牌注入 + 按内容哈希缓存」 |
 
 ## 7. 运维要点（新增）
 

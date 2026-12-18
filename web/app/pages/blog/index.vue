@@ -12,9 +12,9 @@ const { data: posts } = await useAsyncData('blog:list', () =>
 const list = computed(() => posts.value ?? [])
 
 useSeoMeta({
-  title: '博客 · GateHub',
+  title: '博客',
   description: '多模型接入、网关架构、流式传输与成本控制的实践笔记。',
-  ogTitle: 'GateHub 博客',
+  ogTitle: '博客',
   ogDescription: '多模型接入与网关工程实践。',
   ogType: 'website',
 })

@@ -59,6 +59,11 @@ export interface ApiRequestOptions {
   body?: unknown
   query?: Record<string, string | number | boolean | undefined | null>
   headers?: Record<string, string>
+  /**
+   * 请求体的媒体类型。默认 `application/json`；上传二进制（如站点素材的
+   * 原始图片字节）时传 `image/png` 之类，此时 body 应为 Blob/ArrayBuffer。
+   */
+  contentType?: string
   /** 是否附带 Authorization（默认 true；登录 / 刷新 / 注册等公开接口传 false） */
   auth?: boolean
   /** 401 时是否自动跳登录（默认 true；登录接口自身应传 false） */
@@ -115,6 +120,7 @@ export function useApi() {
       body,
       query,
       headers = {},
+      contentType,
       auth = true,
       redirectOn401 = true,
       retryOn401 = true,
@@ -131,13 +137,13 @@ export function useApi() {
         'X-Request-Id': requestId,
         ...headers,
       }
-      if (body !== undefined) finalHeaders['Content-Type'] = 'application/json'
+      if (body !== undefined) finalHeaders['Content-Type'] = contentType ?? 'application/json'
       if (token) finalHeaders.Authorization = `Bearer ${token}`
 
       try {
         return await $fetch.raw(url, {
           method,
-          body: body as Record<string, unknown> | undefined,
+          body: body as never,
           query: cleanQuery(query),
           headers: finalHeaders,
           ignoreResponseError: true,

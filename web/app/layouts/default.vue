@@ -6,6 +6,8 @@
 const route = useRoute()
 const auth = useAuth()
 const { isDark, toggle } = useTheme()
+// 站点品牌全部来自 /api/v1/site（后台可改：站名 / Logo / 页脚 / 备案号 / 社交链接）
+const { name: brandName, footerText, icp, supportEmail, social } = useSiteBranding()
 
 const nav = [
   { label: '产品', to: '/#product' },
@@ -24,16 +26,15 @@ watch(() => route.fullPath, () => {
   mobileOpen.value = false
 })
 
-const year = new Date().getFullYear()
 </script>
 
 <template>
   <div class="flex min-h-dvh flex-col">
     <header class="sticky top-0 z-40 border-b border-border bg-bg">
       <div class="mx-auto flex h-14 w-full max-w-6xl items-center gap-6 px-4">
-        <NuxtLink to="/" class="flex items-center gap-2" aria-label="GateHub 首页">
-          <span class="flex size-6 items-center justify-center rounded-[var(--radius-sm)] bg-ink text-[13px] font-bold text-paper">G</span>
-          <span class="text-sm font-semibold tracking-tight text-text">GateHub</span>
+        <NuxtLink to="/" class="flex items-center gap-2" :aria-label="`${brandName} 首页`">
+          <UiSiteLogo />
+          <span class="text-sm font-semibold tracking-tight text-text">{{ brandName }}</span>
         </NuxtLink>
 
         <nav class="hidden items-center gap-1 md:flex" aria-label="主导航">
@@ -112,8 +113,8 @@ const year = new Date().getFullYear()
       <div class="mx-auto grid w-full max-w-6xl gap-8 px-4 py-10 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <div class="flex items-center gap-2">
-            <span class="flex size-5 items-center justify-center rounded-[var(--radius-sm)] bg-ink text-[11px] font-bold text-paper">G</span>
-            <span class="text-sm font-semibold tracking-tight text-text">GateHub</span>
+            <UiSiteLogo size="sm" />
+            <span class="text-sm font-semibold tracking-tight text-text">{{ brandName }}</span>
           </div>
           <p class="mt-2 max-w-xs text-xs leading-relaxed text-text-3">
             OpenAI 兼容的多模型 API 网关。统一令牌、按量计费、渠道容错与用量看板。
@@ -146,8 +147,22 @@ const year = new Date().getFullYear()
       </div>
       <div class="border-t border-ink bg-ink">
         <div class="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3 text-[11px] text-paper/70">
-          <p>© {{ year }} GateHub · 保留所有权利</p>
-          <p class="stencil">价格更新 / 2026-12-15</p>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p>{{ footerText }}</p>
+            <a
+              v-if="icp"
+              href="https://beian.miit.gov.cn/"
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              class="hover:text-paper"
+            >{{ icp }}</a>
+            <a v-if="supportEmail" :href="`mailto:${supportEmail}`" class="hover:text-paper">{{ supportEmail }}</a>
+          </div>
+          <ul v-if="social.length" class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <li v-for="link in social" :key="link.url">
+              <a :href="link.url" target="_blank" rel="noopener noreferrer" class="hover:text-paper">{{ link.label }}</a>
+            </li>
+          </ul>
         </div>
       </div>
     </footer>

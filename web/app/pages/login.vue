@@ -12,6 +12,8 @@
 const auth = useAuth()
 const route = useRoute()
 const toast = useToast()
+// 站点名来自后台可配置的品牌信息（不写死在页面里）
+const { name: brandName } = useSiteBranding()
 
 const account = ref('')
 const password = ref('')
@@ -60,8 +62,8 @@ onMounted(async () => {
 })
 
 useSeoMeta({
-  title: '登录 · GateHub',
-  description: '登录 GateHub 控制台，管理 API 令牌、额度与用量。',
+  title: '登录',
+  description: '登录控制台，管理 API 令牌、额度与用量。',
   robots: 'noindex, nofollow',
 })
 </script>
@@ -70,7 +72,7 @@ useSeoMeta({
   <div class="mx-auto w-full max-w-md px-4 py-16">
     <div class="border border-ink">
       <div class="flex items-center justify-between border-b border-ink bg-ink px-4 py-2">
-        <span class="stencil text-paper">GateHub / 登录</span>
+        <span class="stencil text-paper">{{ brandName }} / 登录</span>
         <span class="stencil text-paper/60">Auth</span>
       </div>
 

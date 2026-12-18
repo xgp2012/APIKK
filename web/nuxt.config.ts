@@ -138,7 +138,9 @@ export default defineNuxtConfig({
         { name: 'theme-color', content: '#0b0c0f', media: '(prefers-color-scheme: dark)' },
       ],
       link: [
-        { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+        // key 与 app.vue 运行时注入的 icon 相同：unhead 按 key 去重，
+        // 后台配置了站点 Favicon 后会「替换」这条构建期默认值，而不是并列两个 icon。
+        { rel: 'icon', key: 'site-favicon', type: 'image/svg+xml', href: '/favicon.svg' },
         // 自托管字体（字体文件放入 public/fonts，见 app/assets/css/main.css @font-face）
         { rel: 'preload', as: 'font', type: 'font/woff2', href: '/fonts/inter-var.woff2', crossorigin: '' },
         { rel: 'preload', as: 'font', type: 'font/woff2', href: '/fonts/jetbrains-mono.woff2', crossorigin: '' },

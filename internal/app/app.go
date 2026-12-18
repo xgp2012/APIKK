@@ -24,6 +24,7 @@ import (
 	"github.com/gatehub/gatehub/internal/ratelimit"
 	"github.com/gatehub/gatehub/internal/routing"
 	"github.com/gatehub/gatehub/internal/security"
+	"github.com/gatehub/gatehub/internal/siteassets"
 	"github.com/gatehub/gatehub/internal/store"
 	"github.com/gatehub/gatehub/internal/store/openstore"
 	"github.com/gatehub/gatehub/internal/usage"
@@ -145,6 +146,14 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 		if repo := provider.ChannelPrices(); repo != nil {
 			channelPrices = cpricing.NewCached(repo, 30*time.Second)
 			log.Info("渠道模型显式价已启用（命中时不乘分组/模型倍率）")
+		}
+	}
+
+	// 站点自定义素材（可选能力）：Logo / Favicon / 社交分享图，存库、单二进制形态无额外文件依赖。
+	if provider, ok := a.Store.(interface{ SiteAssets() siteassets.Repo }); ok {
+		if repo := provider.SiteAssets(); repo != nil {
+			httpapi.SetSiteAssets(repo)
+			log.Info("站点自定义素材已启用（Logo/Favicon/OG 存库并由网关托管）")
 		}
 	}
 

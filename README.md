@@ -15,6 +15,7 @@
 | **商业闭环** | 令牌与分组倍率、预扣 + 结算 + 每小时对账、易支付（彩虹标准）下单/回调/查单、充值卡与兑换码、两级分销（8%/2%）、提现、发票与对公转账、账单明细导出 |
 | **多形态** | `lite` 单进程（网关 + worker + 预渲染站点 + 内置 ACME，只需 MySQL）；`full`（gateway + worker + Nuxt SSR + Caddy）；`cluster`（多副本 + Redis 全局状态 + LB）；接 CDN 后 `/v1/*` 永久 bypass。**同一 commit / 同一二进制，只改配置** |
 | **安全** | API Key 只存 `sha256(pepper‖key)`、上游密钥信封加密（`master.key`）、Argon2id 口令、JWT + 刷新令牌轮换、**TOTP（RFC6238）两步验证**（可 `auth.require_2fa_admin` 强制管理员绑定，未绑定即拒绝管理面）、登出/改密写 jti 黑名单即时吊销、六类敏感操作 step-up、真实 IP 信任链（伪造 `X-Forwarded-For` 无效）、fail-closed（`master.key` 缺失拒绝启动、审计写失败即拒绝操作）、systemd 沙箱加固 |
+| **站点自定义** | 站名、浏览器标题模板（`{page}`/`{site}`）、Logo / Favicon / 社交分享图（上传存库或外链，512KB 内、只收位图、拒 SVG）、页脚文案、备案号、客服邮箱、社交链接；改完即时生效，前端无写死的品牌常量 |
 | **可观测** | `/healthz`（liveness）、`/readyz`（DB/Redis/迁移版本/`config_hash`）、`/metrics`（Prometheus：inflight、上游错误率、队列 lag、预扣对账差异）、结构化 JSON 日志带 `instance_id` |
 
 **明确不做（v1）**：SQLite（坚持单一 MySQL）、官方支付直连（只有易支付/卡密/对公）、多地域多写（单主 + 就近读）、境外独立集群。

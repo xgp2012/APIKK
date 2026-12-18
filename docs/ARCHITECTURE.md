@@ -130,6 +130,50 @@ Client
 - 空存储时返回空数组与 `null`（`TestSiteSummaryWithoutDataHasNoFabricatedNumbers` 断言不会编造数字）；
 - 改价后下一次请求即反映新价格（`TestSiteSummaryReflectsStore` 通过改价 + 重新请求验证）。
 
+### 5.2 站点自定义（品牌 / 徽标 / 标题模板）
+
+同一份 `GET /api/v1/site` 里还有 `branding` 段落，负责「站点长什么样」：
+
+| 配置 | 键 / 表 | 说明 |
+|---|---|---|
+| 站点名 | `settings.site:name` | 未配置时服务端回落 `GateHub`（`defaultBrandName`） |
+| 浏览器标题模板 | `settings.site:title` | 默认 `{page} · {site}`；`{page}` = 页面名，`{site}` = 站点名；写入时必须含其一 |
+| 简介 / 页脚 / 备案 / 客服邮箱 | `site:description`、`site:footer_text`（支持 `{site}`/`{year}`）、`site:icp`、`site:support_email` | 页脚未配置时服务端生成版权行 |
+| 社交链接 | `site:social`（JSON 数组，≤8 条，仅 http(s)） | 页脚展示 |
+| Logo / Favicon / OG 图 | 上传：`site_assets` 表；外链：`site:logo_url` / `site:favicon_url` / `site:og_image_url` | **上传优先**，删除后回落外链 |
+
+数据通路：
+
+```
+浏览器 ── GET /api/v1/site（60s 公共缓存）──▶ branding{name,title_template,logo_url,favicon_url,og_image_url,footer_text,icp,support_email,social,assets}
+        └─ GET /api/v1/site/assets/{kind}?v=<sha256前12位>（长缓存 + ETag，304 命中）
+管理端 ── POST/DELETE /api/v1/admin/site/assets/{kind}（body=图片字节，审计 fail-closed）
+        └─ PATCH /api/v1/admin/settings（root 或 step-up）
+```
+
+前端侧（`web/app/composables/useSiteBranding.ts`）：
+
+- **默认值只在服务端定义**：前端不再判断「没配置就用 GateHub」，否则两边会漂移；
+- 页面只声明「自己叫什么」（`useSeoMeta({ title: '价格 · 计费说明' })`），站点名由 `app.vue` 的
+  `titleTemplate` 统一拼接 → 改站点名不需要动任何页面；
+- 唯一的构建期常量是 `PRE_HYDRATION_NAME`（预渲染时不知道运行时站名，产物里必须有静态标题），
+  hydrate 后立即被真实品牌替换；
+- 未配置 Logo 时回落为「站点名首字符 + 墨色底」的排版字标，不编造图形。
+
+素材安全约束（`internal/siteassets`，上传即校验，不信 `Content-Type`）：
+
+- 只接受 PNG / JPEG / WebP；favicon 额外允许 ICO；**拒绝 SVG**（同源返回 SVG = XSS 通道）；
+- 单文件 ≤ 512KB（`MaxBytes`），超限直接 400；字节落 `MEDIUMBLOB`，每个槽位只有一行（主键 `kind`）；
+- 响应固定 `X-Content-Type-Options: nosniff` + `Content-Security-Policy: default-src 'none'; sandbox`；
+- URL 自带内容哈希（`?v=<sha256[:12]>`），因此可以 `Cache-Control: public, max-age=31536000, immutable`；
+- 上传接口是全站除易支付回调之外唯一的非 JSON 写入口（`middleware.requireJSONBody` 按路径白名单放行），
+  但仍在 admin 组内，鉴权/CORS/Origin 校验照旧。
+
+设置读取的一致性坑（本轮修复）：`settings.v` 是 JSON 列，控制面把纯文本包成 JSON 字符串存储。
+MySQL 侧 `jsonValueOut` 会展开成内层文本，而内存侧原本原样返回 `"Acme"`（带引号）——同一条代码在
+lite 模式会把引号显示到站点名上。现在 `store/mem.settingValueOut` 与 MySQL 语义对齐，
+`buildBranding` 再兜一层 `settingText` 兼容历史数据。
+
 ## 6. 部署形态与切换
 
 | 形态 | 切换动作 |

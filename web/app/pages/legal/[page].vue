@@ -18,9 +18,9 @@ const current = page
 const others = LEGAL_SLUGS.filter(item => item !== current.slug)
 
 useSeoMeta({
-  title: `${current.title} · GateHub`,
+  title: current.title,
   description: current.summary,
-  ogTitle: `${current.title} · GateHub`,
+  ogTitle: current.title,
   ogDescription: current.summary,
   ogType: 'article',
   articleModifiedTime: current.updatedAt,

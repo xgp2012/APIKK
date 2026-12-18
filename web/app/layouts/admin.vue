@@ -9,6 +9,7 @@
  */
 const route = useRoute()
 const auth = useAuth()
+const { name: brandName } = useSiteBranding()
 const drawerOpen = ref(false)
 
 interface AdminNavItem {
@@ -109,8 +110,8 @@ onMounted(async () => {
     >
       <div class="flex h-14 items-center justify-between border-b border-white/15 px-4">
         <NuxtLink to="/admin" class="flex items-center gap-2">
-          <span class="flex size-6 items-center justify-center rounded-[var(--radius-sm)] bg-white text-[13px] font-bold text-black">G</span>
-          <span class="text-sm font-semibold tracking-tight text-white">GateHub</span>
+          <UiSiteLogo tone="inverse" />
+          <span class="text-sm font-semibold tracking-tight text-white">{{ brandName }}</span>
           <span class="stencil rounded-[var(--radius-sm)] border border-white/40 px-1.5 py-0.5 text-[10px] text-white">ADMIN</span>
         </NuxtLink>
         <button

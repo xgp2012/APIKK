@@ -42,6 +42,41 @@ export interface SitePricing {
   } | null
 }
 
+export interface SiteSocialLink {
+  label: string
+  url: string
+}
+
+/** 上传素材的元数据（未上传的槽位为 null）。 */
+export interface SiteAssetMeta {
+  url: string
+  content_type: string
+  sha256: string
+  size: number
+  updated_at: string
+}
+
+/**
+ * 站点品牌信息。**所有字段都是服务端解析后的最终值**（默认值只在服务端定义）：
+ * 前端不再判断「没配置就用 GateHub」——那样等于在前端留一份会漂移的配置。
+ */
+export interface SiteBranding {
+  name: string
+  title_template: string
+  description: string
+  logo_url: string
+  logo_source: 'asset' | 'url' | 'none'
+  favicon_url: string
+  favicon_source: 'asset' | 'url' | 'none'
+  og_image_url: string
+  og_image_source: 'asset' | 'url' | 'none'
+  footer_text: string
+  icp: string
+  support_email: string
+  social: SiteSocialLink[]
+  assets: Partial<Record<'logo' | 'favicon' | 'og', SiteAssetMeta>>
+}
+
 export interface SiteFacts {
   version: string
   currency: string
@@ -54,6 +89,7 @@ export interface SiteFacts {
   vendors: SiteVendor[]
   groups: SiteGroup[]
   pricing: SitePricing
+  branding?: SiteBranding
 }
 
 /** 每次页面命中都重新拉取（接口自身带 60s 公共缓存，不在前端再加缓存层）。 */

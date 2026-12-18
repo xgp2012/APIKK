@@ -543,6 +543,29 @@ export interface AdminAuditLogsResponse {
 }
 
 /* ------------------------------------------------------------------ *
+ * 站点自定义素材（Logo / Favicon / OG）
+ * ------------------------------------------------------------------ */
+
+/** 素材元数据（后端不回传字节，只回可长缓存的版本化地址） */
+export interface AdminSiteAsset {
+  kind: 'logo' | 'favicon' | 'og'
+  content_type: string
+  sha256: string
+  size: number
+  updated_at: string
+  /** 形如 /api/v1/site/assets/logo?v=<sha256 前 12 位> */
+  url: string
+}
+
+/** GET /admin/site/assets */
+export interface AdminSiteAssetsResponse {
+  data: AdminSiteAsset[]
+  /** 单文件字节上限（后端定义，前端只用于提示与预校验） */
+  max_bytes: number
+  kinds: Array<'logo' | 'favicon' | 'og'>
+}
+
+/* ------------------------------------------------------------------ *
  * 列表信封
  * ------------------------------------------------------------------ */
 

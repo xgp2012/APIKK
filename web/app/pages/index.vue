@@ -13,6 +13,7 @@
 const config = useRuntimeConfig()
 const siteUrl = String(config.public.siteUrl)
 const { facts, ready, loading, failed, load } = useSiteFacts()
+const { name: brandName } = useSiteBranding()
 
 const preview = computed(() => (facts.value?.models ?? []).slice(0, 6))
 const lowest = computed(() => facts.value?.pricing.lowest_output ?? null)
@@ -88,11 +89,12 @@ const specs = computed(() => {
 const faq = HOME_FAQ
 
 /* ---------------- SEO ---------------- */
+// 标题只声明「这一页是什么」，站点名由 app.vue 的 titleTemplate 统一拼接（后台可改站点名）。
 useSeoMeta({
-  title: 'GateHub · OpenAI 兼容的多模型 AI API 网关',
+  title: 'OpenAI 兼容的多模型 AI API 网关',
   description:
-    'GateHub 用一个令牌统一接入 OpenAI、Anthropic、Gemini 与国内主流模型：按量计费、预扣结算、渠道容错、用量看板，OpenAI SDK 零改造直接跑。',
-  ogTitle: 'GateHub · 多模型 AI API 网关',
+    '用一个令牌统一接入 OpenAI、Anthropic、Gemini 与国内主流模型：按量计费、预扣结算、渠道容错、用量看板，OpenAI SDK 零改造直接跑。',
+  ogTitle: '多模型 AI API 网关',
   ogDescription: '统一令牌、按量计费、渠道容错。OpenAI SDK 改 baseURL 即可接入。',
   ogType: 'website',
   twitterCard: 'summary_large_image',
@@ -107,7 +109,7 @@ useHead({
     jsonLdScript({
       '@context': 'https://schema.org',
       '@type': 'WebSite',
-      name: 'GateHub',
+      name: brandName.value,
       url: siteUrl,
       potentialAction: {
         '@type': 'SearchAction',
@@ -125,7 +127,7 @@ useHead({
     <section class="border-b border-ink">
       <div class="bg-ink text-paper">
         <div class="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2">
-          <span class="stencil">GateHub / 多模型 API 网关</span>
+          <span class="stencil">{{ brandName }} / 多模型 API 网关</span>
           <span class="stencil text-paper/60">{{ ready ? vendorsLine : '—' }}</span>
           <span class="stencil ml-auto text-paper/60">
             <template v-if="ready">v{{ facts?.version }} · {{ facts?.runtime_mode }}</template>

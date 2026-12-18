@@ -12,6 +12,8 @@ import { deriveUsername } from '~/composables/useAuth'
 const auth = useAuth()
 const route = useRoute()
 const toast = useToast()
+// 站点名来自后台可配置的品牌信息（不写死在页面里）
+const { name: brandName } = useSiteBranding()
 
 const email = ref('')
 const username = ref('')
@@ -72,8 +74,8 @@ async function onSubmit() {
 }
 
 useSeoMeta({
-  title: '注册 · GateHub',
-  description: '注册 GateHub，创建 API 令牌并按量计费；支持邮箱注册与邀请码。',
+  title: '注册',
+  description: '注册账号，创建 API 令牌并按量计费；支持邮箱注册与邀请码。',
   robots: 'noindex, nofollow',
 })
 </script>
@@ -82,7 +84,7 @@ useSeoMeta({
   <div class="mx-auto w-full max-w-md px-4 py-16">
     <div class="border border-ink">
       <div class="flex items-center justify-between border-b border-ink bg-ink px-4 py-2">
-        <span class="stencil text-paper">GateHub / 创建账号</span>
+        <span class="stencil text-paper">{{ brandName }} / 创建账号</span>
         <span class="stencil text-paper/60">Register</span>
       </div>
 

@@ -74,9 +74,9 @@ const releases: Release[] = [
 ]
 
 useSeoMeta({
-  title: '更新日志 · GateHub',
-  description: 'GateHub 的版本演进记录：计费、路由、商业化与前端能力的关键变更。',
-  ogTitle: 'GateHub 更新日志',
+  title: '更新日志',
+  description: '版本演进记录：计费、路由、商业化与前端能力的关键变更。',
+  ogTitle: '更新日志',
   ogDescription: '版本演进与关键变更记录。',
   ogType: 'website',
 })

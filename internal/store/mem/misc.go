@@ -2,6 +2,7 @@ package mem
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -32,7 +33,25 @@ func (r *settingRepo) Get(ctx context.Context, key string) (string, error) {
 	if !ok {
 		return "", model.ErrNoRows
 	}
-	return v, nil
+	return settingValueOut(v), nil
+}
+
+// settingValueOut 与 MySQL 侧 jsonValueOut 对齐：JSON 字符串取内层文本，其余保留 JSON 文本。
+//
+// 为什么要对齐：控制面 PATCH /admin/settings 会把纯文本按 JSON 字符串存储
+// （settings.v 在各后端都是 JSON 语义）。若内存实现原样返回 `"Acme"`（带引号），
+// 而 MySQL 返回 `Acme`，同一份代码在两种后端上就会看到不同的值——品牌名带引号这类
+// 问题只会在 lite 模式复现。这里统一成「调用方看到的是值本身」。
+func settingValueOut(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal([]byte(trimmed), &s); err == nil {
+		return s
+	}
+	return raw
 }
 
 // Set 写入/覆盖配置。
@@ -54,7 +73,7 @@ func (r *settingRepo) All(ctx context.Context) (map[string]string, error) {
 	defer s.mu.RUnlock()
 	out := make(map[string]string, len(s.settings))
 	for k, v := range s.settings {
-		out[k] = v
+		out[k] = settingValueOut(v)
 	}
 	return out, nil
 }

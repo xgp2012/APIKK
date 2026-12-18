@@ -32,6 +32,9 @@ func (s *Server) mountControlPlane() http.Handler {
 
 		// ---- 站点事实（公开只读：营销页每个数字都来自这里，前端不做兜底）----
 		r.Get("/site", s.handleSiteSummary)
+		// 站点自定义素材（Logo/Favicon/OG）：公开只读，URL 自带内容哈希，可长缓存
+		r.Get("/site/assets/{kind}", s.handleSiteAssetGet)
+		r.Head("/site/assets/{kind}", s.handleSiteAssetGet)
 
 		// ---- 公开组：注册 / 登录 / 刷新 / 登出 / 支付回调 ----
 		r.Post("/auth/register", s.handleRegister)
@@ -168,6 +171,10 @@ func (s *Server) mountControlPlane() http.Handler {
 			r.Get("/admin/stats", s.handleAdminStats)
 			r.Get("/admin/settings", s.handleAdminGetSettings)
 			r.With(s.requireStepUp).Patch("/admin/settings", s.handleAdminPatchSettings)
+			// 站点自定义素材：上传/删除（body 是原始图片字节，非 JSON；见 middleware 豁免）
+			r.Get("/admin/site/assets", s.handleAdminListSiteAssets)
+			r.Post("/admin/site/assets/{kind}", s.handleAdminUploadSiteAsset)
+			r.Delete("/admin/site/assets/{kind}", s.handleAdminDeleteSiteAsset)
 		})
 	})
 

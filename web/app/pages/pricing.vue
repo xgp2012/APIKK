@@ -87,10 +87,10 @@ const updatedAt = computed(() => {
 const faq = PRICING_FAQ
 
 useSeoMeta({
-  title: '价格 · GateHub 多模型 API 计费说明',
+  title: '价格 · 计费说明',
   description:
-    'GateHub 按量计费，无月费无最低消费。单价、分组倍率与限速实时取自网关，预扣后按真实 usage 结算，上游 5xx 与客户端 4xx 默认不计费。',
-  ogTitle: 'GateHub 价格与计费公式',
+    '按量计费，无月费无最低消费。单价、分组倍率与限速实时取自网关，预扣后按真实 usage 结算，上游 5xx 与客户端 4xx 默认不计费。',
+  ogTitle: '价格与计费公式',
   ogDescription: '分组倍率、单价表、计费公式与失败不退费规则一页看完。',
   ogType: 'website',
 })

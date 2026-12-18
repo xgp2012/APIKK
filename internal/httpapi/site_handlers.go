@@ -193,12 +193,14 @@ func (s *Server) handleSiteSummary(w http.ResponseWriter, r *http.Request) {
 
 	// [4] 分组：速率与倍率读 usergroup:* 设置（与鉴权/计费用的是同一份数据）。
 	groups := []siteGroup{}
+	var settingsAll map[string]string
 	if s.Store != nil {
 		all, err := s.Store.Settings().All(ctx)
 		if err != nil {
 			writeError(w, model.Internal(err))
 			return
 		}
+		settingsAll = all
 		names := make([]string, 0, len(all))
 		for key := range all {
 			if strings.HasPrefix(key, "usergroup:") {
@@ -246,6 +248,8 @@ func (s *Server) handleSiteSummary(w http.ResponseWriter, r *http.Request) {
 	out["groups"] = groups
 	out["pricing"] = pricing
 	out["model_count"] = len(rows)
+	// 品牌信息：默认值只在服务端定义（前端不保留站点名/标题/页脚常量兜底）。
+	out["branding"] = buildBranding(ctx, settingsAll, siteAssetsRepo)
 
 	// 只读统计，允许边缘缓存 1 分钟；前端拿不到就显示「实时数据不可用」。
 	w.Header().Set("Cache-Control", "public, max-age=60")

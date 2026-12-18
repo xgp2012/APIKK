@@ -24,8 +24,9 @@ if (!doc.value) {
   throw createError({ statusCode: 404, statusMessage: '文档不存在', fatal: true })
 }
 
+const { name: brandName } = useSiteBranding()
 const docTitle = computed(() => doc.value?.title ?? '文档')
-const docDesc = computed(() => doc.value?.description ?? 'GateHub 开发者文档')
+const docDesc = computed(() => doc.value?.description ?? '开发者文档')
 
 const currentIndex = computed(() => DOCS_NAV.findIndex(item => item.to === activePath.value))
 const prev = computed(() => (currentIndex.value > 0 ? DOCS_NAV[currentIndex.value - 1] : null))
@@ -34,9 +35,9 @@ const next = computed(() =>
 )
 
 useSeoMeta({
-  title: `${docTitle.value} · GateHub 文档`,
+  title: `${docTitle.value} · 文档`,
   description: docDesc.value,
-  ogTitle: `${docTitle.value} · GateHub 文档`,
+  ogTitle: `${docTitle.value} · 文档`,
   ogDescription: docDesc.value,
   ogType: 'article',
 })
@@ -50,7 +51,7 @@ useHead({
       headline: docTitle.value,
       description: docDesc.value,
       url: `${siteUrl}${activePath.value}`,
-      author: { '@type': 'Organization', name: 'GateHub' },
+      author: { '@type': 'Organization', name: brandName.value },
     }),
     jsonLdScript(breadcrumbLd([
       { name: '首页', url: `${siteUrl}/` },
