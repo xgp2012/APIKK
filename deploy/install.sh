@@ -38,7 +38,9 @@ readonly WEB_ADDR="127.0.0.1:8421"
 
 VERSION="${GATEHUB_VERSION:-1.0.0}"
 # 发布地址：GitHub Release 主通道 + 国内镜像（--mirror cn）
-RELEASE_BASE_GLOBAL="https://github.com/gatehub/gatehub/releases/download"
+# 注意：单机（lite）部署请优先用仓库根目录的 install.sh（单二进制 + gatehub update）；
+#       本脚本面向 full/cluster（Caddy + 独立 worker + Nuxt SSR）。
+RELEASE_BASE_GLOBAL="https://github.com/xgp2012/APIKK/releases/download"
 RELEASE_BASE_CN="https://dl.example.com/gatehub/releases"
 RELEASE_BASE="${RELEASE_BASE_GLOBAL}"
 

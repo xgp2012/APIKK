@@ -1,17 +1,17 @@
 # GateHub 运维手册（Runbook）
 
 > 上位依据：[plan.md](../plan.md) 14.10（应急响应）、16.3（systemd）、16.4（升级/回滚/备份）、16.6（多机细则）、16.7（CDN 与源站保护）、21（决策基线）。
-> 配套脚本：[deploy/install.sh](../deploy/install.sh)（含 `--upgrade` / `--rollback` / `--uninstall`）、[deploy/uninstall.sh](../deploy/uninstall.sh)、`gatehubctl`。
+> 配套脚本：[install.sh](../install.sh)（一条命令安装 lite）、[deploy/install.sh](../deploy/install.sh)（full/cluster 的 13 步安装）、[deploy/uninstall.sh](../deploy/uninstall.sh)、`gatehub` 子命令与可选的 `gatehubctl`。
 
 **通用约定**
 
 | 项 | 值 |
 |---|---|
 | 配置 | `/etc/gatehub/config.yaml`（0600，属主 `gatehub`） |
-| 密钥 | `/etc/gatehub/{master.key,pepper.key,origin.token,cdn.token,epay.key}`（0600） |
-| 二进制 | `/opt/gatehub/bin/{gatehub,gatehub-worker,gatehubctl}`；上一版 `*.prev` |
+| 密钥 | `/etc/gatehub/{jwt.key,pepper.key,master.key}`（0600，各 32 字节；`deploy/` 形态另有 `origin.token`/`cdn.token`/`epay.key`） |
+| 二进制 | lite 单二进制 `/opt/gatehub/bin/gatehub`（上一版 `gatehub.previous`）；full 为 `/opt/gatehub/bin/{gatehub,gatehub-worker,gatehubctl}` |
 | 数据 | `/var/lib/gatehub`（附件/spill）· 日志 `/var/log/gatehub` · 备份 `/var/backups/gatehub` |
-| 服务 | `gatehub-gateway`、`gatehub-worker`、`gatehub-web`（lite 只有 gateway） |
+| 服务 | `gatehub`（lite，单二进制）· `gatehub-gateway`/`gatehub-worker`/`gatehub-web`（full） |
 | 探针 | `http://127.0.0.1:8420/healthz`（活）· `/readyz`（就绪，含 `config_hash`/`db_version`）· `/metrics`（仅内网） |
 | 统一入口 | `curl -fsS http://127.0.0.1:8420/readyz \| head -c 400` |
 
@@ -20,6 +20,50 @@
 1. **止血**：切断受影响面（吊销凭据 / 关渠道 / 摘流量），宁可误伤不可漏放。
 2. **留证**：`journalctl -u gatehub-gateway --since "-2h" > /tmp/inc-$(date +%s).log`，不要先重启清日志。
 3. **通报**：在事故频道报「已发现 + 正在止血 + 预计下次更新」，之后再查根因。
+
+---
+
+## 0. 安装与升级（lite 单二进制）
+
+```bash
+# 安装（幂等，可重跑；产物过 SHA256，失败不留半装）
+curl -fsSL https://raw.githubusercontent.com/xgp2012/APIKK/main/install.sh | sudo bash -s -- \
+  --domain gw.example.com --dsn 'gatehub:pass@tcp(127.0.0.1:3306)/gatehub?parseTime=true'
+```
+
+脚本的落点：`/opt/gatehub/bin/gatehub`、`/etc/gatehub/{config.yaml,jwt.key,pepper.key,master.key}`、
+`/etc/systemd/system/gatehub.service`；先 `gatehub init`（建表 + 种子 + 管理员）再起服务，最后轮询 `/healthz`。
+
+**升级**（`gatehub update` 自带回滚，不要手工 `scp` 覆盖二进制）：
+
+```bash
+sudo gatehub update --check                  # 只看版本与发布说明
+sudo gatehub update                          # 下载→SHA256→migrate up→restart→健康检查
+sudo gatehub update --version v1.2.3         # 指定版本（可降级需 --force）
+sudo gatehub update --dry-run                # 只打印动作
+```
+
+**升级失败的判定与处置**
+
+| 现象 | 含义 | 处置 |
+|---|---|---|
+| `SHA256 校验失败` / `没有 ... 在 SHA256SUMS` | 产物损坏或被篡改 | 一个字节都没落盘，重跑即可；持续失败查镜像/代理 |
+| `数据库迁移失败` 且提示「已回滚」 | 新版本迁移在真实库上失败 | 旧二进制已换回、服务已重启；用 `journalctl` 看迁移错误，修 SQL 后重新发版 |
+| `健康检查未通过` 且提示「已回滚」 | 新版本起不来（配置/依赖不兼容） | 同上；`gatehub.previous` 保留，可手工回滚 |
+| `没有检测到 systemd 服务` | 非 systemd 部署（容器/裸跑） | 二进制已更新，按你的守护方式重启进程 |
+
+**手工回滚**（自动回滚之外的最后手段）：
+
+```bash
+sudo systemctl stop gatehub
+sudo mv /opt/gatehub/bin/gatehub.previous /opt/gatehub/bin/gatehub
+sudo chmod 0755 /opt/gatehub/bin/gatehub
+sudo systemctl start gatehub && curl -fsS http://127.0.0.1:8420/healthz
+# 迁移回滚：gatehub migrate down 1 -config /etc/gatehub/config.yaml（确认 down 脚本存在）
+```
+
+**密钥与备份**：`*.key` 丢失或重建会使全部会话/API Key 密文失效——升级不会碰这三个文件，
+但要纳入备份（`/etc/gatehub` 整个目录，权限 0700）。`gatehub init` 对已有配置只提示、不覆盖。
 
 ---
 

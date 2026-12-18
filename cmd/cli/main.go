@@ -6,12 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
+	"github.com/gatehub/gatehub/internal/bootstrap"
 	"github.com/gatehub/gatehub/internal/config"
-	"github.com/gatehub/gatehub/internal/model"
-	"github.com/gatehub/gatehub/internal/security"
 	"github.com/gatehub/gatehub/internal/store"
 	"github.com/gatehub/gatehub/internal/store/openstore"
 )
@@ -154,7 +152,7 @@ func migrationDir(args []string) string {
 	return "migrations"
 }
 
-// cmdCreateAdmin 创建 root 管理员。
+// cmdCreateAdmin 创建 root 管理员（与 gatehub init 共用同一实现，避免行为漂移）。
 func cmdCreateAdmin(ctx context.Context, cfg *config.Config, args []string) error {
 	fs := flag.NewFlagSet("create-admin", flag.ExitOnError)
 	username := fs.String("username", "root", "管理员用户名")
@@ -163,43 +161,24 @@ func cmdCreateAdmin(ctx context.Context, cfg *config.Config, args []string) erro
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *password == "" {
-		p, err := security.RandomToken(12)
-		if err != nil {
-			return err
-		}
-		*password = "Gh@" + p
-		fmt.Printf("已生成随机密码（只显示一次）：%s\n", *password)
-	}
-	hash, err := security.HashPassword(*password)
-	if err != nil {
-		return err
-	}
 	st, err := openStore(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 
-	invite, err := security.InviteCode()
+	created, generated, err := bootstrap.EnsureAdmin(ctx, st, *username, *password, *email)
 	if err != nil {
 		return err
 	}
-	u := &model.User{
-		UUID:           newUUID(),
-		Username:       *username,
-		Email:          email,
-		PasswordHash:   &hash,
-		Role:           model.RoleRoot,
-		Group:          "default",
-		Status:         model.UserStatusActive,
-		InviteCode:     invite,
-		QuotaAvailable: 0,
+	if !created {
+		fmt.Printf("管理员 %s 已存在，未改动\n", *username)
+		return nil
 	}
-	if err := st.Users().Create(ctx, u); err != nil {
-		return fmt.Errorf("创建管理员失败（可能用户名已存在）: %w", err)
+	fmt.Printf("root 管理员创建成功: %s <%s>\n", *username, *email)
+	if generated != "" {
+		fmt.Printf("已生成随机密码（只显示一次）：%s\n", generated)
 	}
-	fmt.Printf("root 管理员创建成功: %s <%s>\n", u.Username, *u.Email)
 	return nil
 }
 
@@ -255,12 +234,3 @@ func cmdDoctor(ctx context.Context, cfg *config.Config) error {
 }
 
 // newUUID 生成 UUID v4 形态的字符串（避免为 CLI 引入额外依赖）。
-func newUUID() string {
-	b, _ := security.RandomToken(16)
-	s := strings.NewReplacer("-", "", "_", "").Replace(b)
-	for len(s) < 32 {
-		s += "0"
-	}
-	s = s[:32]
-	return fmt.Sprintf("%s-%s-%s-%s-%s", s[0:8], s[8:12], s[12:16], s[16:20], s[20:32])
-}

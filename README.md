@@ -22,30 +22,61 @@
 
 ---
 
-## 2. 三条部署路径
+## 2. 部署路径
 
-### 路径 1：一键脚本（推荐，自动装依赖，5 分钟可用）
-
-```bash
-# lite 单进程（2C2G 起步；内嵌 worker 与预渲染站点，不需要 Node/Caddy）
-curl -fsSL https://get.gatehub.dev/install.sh | sudo bash -s -- \
-  --domain example.com --admin-email admin@example.com --lite --with-deps
-
-# full 完整形态（Caddy + Nuxt SSR，ISR 实时价格）
-sudo bash deploy/install.sh --domain example.com --admin-email admin@example.com --full --with-deps
-```
-
-脚本是 **13 步幂等序列**（可反复重跑）：环境检测 → doctor 预检 → 建用户与目录 → 装依赖 → 建库/生成配置与密钥 → 装二进制并校验 SHA256 → `migrate up` → `create-admin` → systemd → Caddy → 防火墙/SELinux 提示 → 健康检查（≤30s）→ 摘要卡。
+### 路径 1：一条命令安装（推荐；单二进制，含内嵌站点）
 
 ```bash
-sudo bash deploy/install.sh --dry-run --lite          # 先预演，只打印命令
-sudo bash deploy/install.sh --upgrade                 # 升级（30s 健康检查失败自动回滚 + migrate down 1）
-sudo bash deploy/install.sh --rollback                # 回到上一版本二进制
-sudo bash deploy/install.sh --uninstall --keep-data   # 卸载但保留数据与密钥
-sudo bash deploy/install.sh --help                    # 全部参数
+curl -fsSL https://raw.githubusercontent.com/xgp2012/APIKK/main/install.sh | sudo bash
 ```
 
-不带 `--domain` 时进程以 **向导模式** 启动：浏览器访问 `http://<ip>:8420/install` 完成域名/管理员/数据库/支付配置。
+脚本做五件事，全程 **SHA256 校验 + 失败自动回滚**，可反复重跑（幂等）：
+
+1. 按 `uname -m` 选产物，从 GitHub Release 下载 `gatehub_<ver>_linux_<arch>.tar.gz` 与 `SHA256SUMS`，**校验不通过一个字节都不落盘**；
+2. 装到 `/opt/gatehub/bin/gatehub`（上一版保留为 `gatehub.previous`），建系统用户 `gatehub`；
+3. `gatehub init`：生成 `config.yaml` + 三个 32 字节密钥（`jwt.key` / `pepper.key` / `master.key`，均 0600）、跑内嵌迁移建表、写种子数据、建 root 管理员（密码只打印一次）；
+4. 写 `/etc/systemd/system/gatehub.service`（沙箱加固：`ProtectSystem=strict` + 单可写数据目录）、`enable --now`；
+5. 轮询 `/healthz`（≤30s）后打印访问地址与管理员信息。
+
+```bash
+# 指定版本 / 域名 / 数据库（默认 store=mysql，必须给 DSN）
+curl -fsSL https://raw.githubusercontent.com/xgp2012/APIKK/main/install.sh | sudo bash -s -- \
+  --version v1.0.0 --domain gw.example.com --addr 127.0.0.1:8420 \
+  --dsn 'gatehub:pass@tcp(127.0.0.1:3306)/gatehub?parseTime=true'
+
+sudo bash install.sh --help          # 全部参数（--no-service / --store memory / --local-bin ...）
+sudo bash install.sh --dry-run       # 只打印动作，不落盘
+```
+
+**更新**（内置自更新，不需要重新跑安装脚本）：
+
+```bash
+sudo gatehub update --check     # 只看有没有新版（列出发布说明）
+sudo gatehub update             # 下载 → 校验 SHA256 → 迁移 → 重启 → 健康检查
+sudo gatehub update --force     # 允许重装当前版本 / 降级
+```
+
+升级顺序是安全的：新二进制先落盘并保留旧文件 → 用**新二进制**跑 `migrate up` → `systemctl restart` → 轮询 `/healthz`；任一步失败自动把旧二进制换回去并重启，服务不会停在半升级状态。
+
+**其它子命令**（同一个二进制，不再分 `gatehubctl`）：
+
+```bash
+sudo gatehub init --dir /etc/gatehub --dsn '...'    # 手工初始化（幂等）
+sudo gatehub migrate status -config /etc/gatehub/config.yaml
+sudo gatehub migrate up -config /etc/gatehub/config.yaml
+sudo gatehub -config /etc/gatehub/config.yaml       # 前台运行（systemd 的 ExecStart 形态）
+```
+
+> 迁移 SQL 已用 `go:embed` 编进二进制（`internal/store/openstore/migrations_gen.go`），
+> 所以「装」和「升级」都不需要仓库目录、不需要 `migrations/` 文件夹。
+> 改过 `migrations/*.sql` 后执行 `make gen-migrations`（CI 有 `-check` 保证同步）。
+
+**卸载**：
+
+```bash
+sudo systemctl disable --now gatehub
+sudo rm -rf /opt/gatehub /etc/gatehub /var/lib/gatehub /etc/systemd/system/gatehub.service
+```
 
 ### 路径 2：Docker（不污染主机）
 
@@ -57,14 +88,23 @@ docker compose ps             # 六个服务均带 healthcheck 与 depends_on: s
 
 细节与首次初始化（`deploy/etc` 配置与密钥）见 [deploy/docker-compose.yml](deploy/docker-compose.yml) 头部注释；镜像构建见 [deploy/Dockerfile](deploy/Dockerfile)（golang:1.24 → distroless/static:nonroot，CGO_ENABLED=0 + `-trimpath`）。
 
-### 路径 3：离线包（内网 / 无外网 / 批量装机）
+### 路径 3：离线 / 内网安装
 
 ```bash
-tar -xzf gatehub-1.0.0-linux-amd64.tar.gz
-sudo ./install.sh --offline . --lite --no-deps
-# 包内容：gatehub/gatehub-worker/gatehubctl + web 产物 + migrations + install.sh
-#        + systemd 模板 + SHA256SUMS（校验失败即中止，不留半装）
+# 有网的机器：直接把 Release 里的 tar.gz 拷进内网
+tar -xzf gatehub_1.0.0_linux_amd64.tar.gz && cd gatehub_1.0.0_linux_amd64
+
+# 内网机器：不用访问 GitHub，直接装本地二进制
+sudo bash install.sh --local-bin ./gatehub \
+  --dsn 'gatehub:pass@tcp(10.0.0.5:3306)/gatehub?parseTime=true' --domain gw.internal
+
+# 有私有镜像站时也可以只改下载源（产物布局需与 GitHub Release 一致）
+sudo bash install.sh --version v1.0.0 \
+  --download-base https://mirrors.example.com/gatehub --api-base https://api.github.com
 ```
+
+`--api-base` / `--download-base` 对 `gatehub update` 同样可用，镜像站只需要提供
+`gatehub_<ver>_<os>_<arch>.tar.gz` 与 `SHA256SUMS`。
 
 ---
 
@@ -156,8 +196,11 @@ pwsh -File scripts/dev.ps1 build        # 编出的 gatehub 自带站点（go:em
 ├── migrations/         # 0001_init.up/down.sql、0002_seed.*（expand/contract 迁移）
 ├── api/                # openapi.yaml（契约源）
 ├── web/                # Nuxt 4 前端（产物由 web-embed 同步进 internal/webui/assets）
+├── install.sh                  # 一条命令安装（单二进制：下载→校验→init→systemd→健康检查）
+├── internal/bootstrap/         # init 的落地实现（配置/密钥/迁移/种子/管理员，幂等）
+├── internal/selfupdate/        # 自更新（GitHub Release + SHA256 + 迁移 + 重启 + 回滚）
 ├── deploy/
-│   ├── install.sh              # 13 步幂等安装（含升级/回滚/卸载/离线/dry-run）
+│   ├── install.sh              # full/cluster 的 13 步安装（Caddy + 独立 worker + Nuxt SSR）
 │   ├── uninstall.sh            # 停止并 disable unit，--keep-data 保留数据
 │   ├── systemd/                # gateway / worker / web 三个 unit（沙箱加固）
 │   ├── caddy/Caddyfile         # 反代 + SSE 不缓冲 + 16.7 缓存表
@@ -169,7 +212,9 @@ pwsh -File scripts/dev.ps1 build        # 编出的 gatehub 自带站点（go:em
 │   ├── web-embed.ps1           # 前端产物 → internal/webui/assets（Windows）
 │   ├── web-embed.sh            # 同上（Linux/macOS/CI，make web-embed 调用）
 │   └── e2e-install.sh          # debian:12 容器冒烟（CI）
-├── .github/workflows/ci.yml    # lint / test / build / web / e2e-install
+├── .github/workflows/
+│   ├── ci.yml                  # lint / test / build / web / e2e-install
+│   └── release.yml             # tag v* → 5 平台产物 + SHA256SUMS + GitHub Release
 ├── docs/                       # CONTRACTS.md（冻结契约）runbook.md ADR-001-compat.md
 ├── config.example.yaml         # 生产配置样例（0600）
 ├── config.local.yaml           # 本地开发配置（内存存储）
@@ -198,9 +243,21 @@ make migrate-down # go run ./cmd/cli migrate down 1
 make run          # 内存模式启动（127.0.0.1:8420）
 make clean        # 删除 bin/ coverage/ web/.output web/.nuxt
 make ci           # check + web-build + web-embed + build
+make gen-migrations   # migrations/*.sql → internal/store/openstore/migrations_gen.go（改 SQL 后必跑）
+make release-assets   # 本地产出与 Release 同构的 tar.gz + SHA256SUMS（验证 install.sh / update）
 ```
 
-**gatehubctl（运维 CLI）**
+**gatehub 子命令（单二进制，运维命令都在里面）**
+
+```bash
+gatehub init --dir /etc/gatehub --dsn '...' --domain gw.example.com   # 幂等初始化
+gatehub migrate up|down [N]|status -config /etc/gatehub/config.yaml
+gatehub update --check | --version v1.2.3 | --force                  # 自更新（含回滚）
+gatehub version
+gatehub -config /etc/gatehub/config.yaml                             # 前台运行
+```
+
+**gatehubctl（可选的多形态运维 CLI，仍可用于 full/cluster）**
 
 ```bash
 gatehubctl -config /etc/gatehub/config.yaml migrate up|down [N]|status

@@ -1,0 +1,271 @@
+# ---------------------------------------------------------------------------
+# GateHub 单二进制发布（tag v* 触发）
+#
+#   1. web    只构建一次前端，产物作为 artifact 传给各平台
+#   2. build  5 个平台各自「内嵌前端 → go build → 打包」
+#   3. release 汇总产物 + SHA256SUMS + install.sh，创建 GitHub Release
+#
+# 产物命名必须与 internal/selfupdate/asset.go 的 AssetName 一致：
+#   gatehub_<ver>_linux_amd64.tar.gz / gatehub_<ver>_windows_amd64.zip ...
+#
+# 验收：Release 里必须有 SHA256SUMS（gatehub update 拒绝在无校验和时更新）。
+# ---------------------------------------------------------------------------
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "要发布的版本（例如 v1.0.0；tag 触发时忽略）"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  # pnpm 11 要求 Node >= 22.13；Nuxt 4 要求 ^20.19 || >=22.12
+  NODE_VERSION: "22"
+  GO_VERSION: "1.24"
+  PNPM_VERSION: "11"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # -------------------------------------------------------------------------
+  # 前端只构建一次（Nuxt 预渲染 ~3 分钟），避免 5 个平台各跑一遍
+  # -------------------------------------------------------------------------
+  web:
+    name: 构建前端产物
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: 安装依赖
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: 构建站点（预渲染全部营销页）
+        working-directory: web
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm build
+
+      - name: 校验产物存在
+        run: |
+          test -f web/.output/public/index.html
+          test -d web/.output/public/_nuxt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-output
+          path: web/.output/public
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # 各平台：内嵌前端 → 静态编译 → 打包
+  # -------------------------------------------------------------------------
+  build:
+    name: 构建 ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: web
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-output
+          path: web/.output/public
+
+      - name: 解析版本号
+        id: ver
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${VERSION#v}"
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "版本号不合法：${VERSION}" >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=v${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "commit=${GITHUB_SHA::12}" >> "${GITHUB_OUTPUT}"
+
+      - name: 内嵌前端产物
+        run: ./scripts/web-embed.sh
+
+      - name: 编译（CGO_ENABLED=0 静态二进制）
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ steps.ver.outputs.version }}
+          COMMIT: ${{ steps.ver.outputs.commit }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}"
+          BIN=gatehub
+          [ "${GOOS}" = "windows" ] && BIN=gatehub.exe
+          go build -trimpath -ldflags "${LDFLAGS}" -o "dist/${BIN}" ./cmd/gateway
+          echo "gatehub ${VERSION} ${GOOS}/${GOARCH} web_embedded=$( [ "$(stat -c %s "dist/${BIN}")" -gt 10000000 ] && echo true || echo false )" > dist/version.txt
+          # 只在本机可执行的组合上做真实自检（其余目标平台用体积判断站点是否编进去）
+          if [ "${GOOS}" = "linux" ] && [ "${GOARCH}" = "amd64" ]; then
+            ./dist/${BIN} -version | tee dist/version.txt
+            grep -q "web_embedded=true" dist/version.txt
+          else
+            test "$(stat -c %s "dist/${BIN}")" -gt 10000000   # 内嵌站点后约 15MB
+            cat dist/version.txt
+          fi
+
+      - name: 打包
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          NAME="gatehub_${VERSION}_${GOOS}_${GOARCH}"
+          STAGE="stage/${NAME}"
+          mkdir -p "${STAGE}"
+          cp dist/version.txt README.md config.example.yaml "${STAGE}/"
+          if [ "${GOOS}" = "windows" ]; then
+            cp dist/gatehub.exe "${STAGE}/"
+            (cd stage && zip -qr "../../dist/${NAME}.zip" "${NAME}")
+          else
+            cp dist/gatehub "${STAGE}/"
+            (cd stage && tar -czf "../../dist/${NAME}.tar.gz" "${NAME}")
+          fi
+          rm -rf stage
+          ls -l dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          retention-days: 7
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  # 汇总 + 校验和 + 发布
+  # -------------------------------------------------------------------------
+  release:
+    name: 发布 Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: 解析版本号
+        id: ver
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${VERSION#v}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=v${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: 生成 SHA256SUMS（含 install.sh）
+        run: |
+          set -euo pipefail
+          cp install.sh dist/install.sh
+          cp config.example.yaml dist/config.example.yaml
+          cd dist
+          sha256sum ./*.tar.gz ./*.zip install.sh config.example.yaml > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: 创建/更新 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cat > RELEASE_NOTES.md <<EOF
+          ## 一键安装（Linux，单二进制，含内嵌站点）
+
+          \`\`\`bash
+          curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | sudo bash
+          \`\`\`
+
+          指定版本 / 数据库：
+
+          \`\`\`bash
+          curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh \\
+            | sudo bash -s -- --version v${VERSION} --dsn 'gatehub:pass@tcp(127.0.0.1:3306)/gatehub?parseTime=true'
+          \`\`\`
+
+          ## 升级
+
+          \`\`\`bash
+          sudo gatehub update --check   # 看有没有新版
+          sudo gatehub update           # 下载 → 校验 SHA256 → 迁移 → 重启（失败自动回滚）
+          \`\`\`
+
+          产物校验：下载 \`SHA256SUMS\` 后执行 \`sha256sum -c SHA256SUMS\`。
+          EOF
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+            gh release edit "${TAG}" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "${TAG}" dist/* \
+              --title "GateHub ${VERSION}" \
+              --notes-file RELEASE_NOTES.md
+          fi
+
+      - name: 发布摘要
+        run: |
+          {
+            echo "### GateHub ${{ steps.ver.outputs.version }} 已发布"
+            echo
+            echo '```'
+            echo "curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sudo bash"
+            echo '```'
+            echo
+            echo '升级：`sudo gatehub update`'
+          } >> "${GITHUB_STEP_SUMMARY}"

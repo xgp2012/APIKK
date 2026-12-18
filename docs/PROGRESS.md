@@ -1,6 +1,6 @@
 # GateHub 开发进度
 
-> 最后更新：2026-12-16 00:05（Asia/Shanghai）
+> 最后更新：2026-12-18 21:40（Asia/Shanghai）
 > 依据文档：`plan.md`（需求基线）、`docs/CONTRACTS.md`（并行开发冻结契约）
 
 ## 1. 总体状态
@@ -18,7 +18,8 @@
 | M3.7 营销页真实数据 | ✅ | 新增公开 `GET /api/v1/site`（网关自身、取自目录/定价/分组设置）；首页与价格页不再有任何前端常量，加载中「—」、失败「实时数据不可用」；目录快照裁到真实 6 个模型 |
 | M3.8 渠道模型显式价 | ✅ | 新表 `channel_prices`（渠道 × 模型 × 单一分组）；命中后**不乘任何倍率**，未命中回落全局价 × 倍率；管理端 `/admin/channel-prices` + 渠道详情页 / 定价页两处入口；实机验证 317（渠道价）→ 删除后 368（全局价） |
 | M3.9 站点自定义（品牌） | ✅ | `GET /api/v1/site` 增 `branding`（站名/标题模板/Logo/Favicon/OG/页脚/备案/客服邮箱/社交链接）；新表 `site_assets` 存上传素材（`POST/DELETE /admin/site/assets/{kind}`，公开 `GET /api/v1/site/assets/{kind}` 长缓存）；前端 `useSiteBranding` + 全站 `titleTemplate`（页面不再写死站名）；后台「品牌与站点」结构化面板（上传/预览/实时标题预览） |
-| M4 部署资产 | ✅（未真机执行） | install.sh（13 步幂等 + 前端产物获取）、systemd、Caddy/nginx、Docker、CI、runbook |
+| M3.10 一条命令安装 + 自更新 | ✅ | 根目录 `install.sh`（下载→SHA256→`gatehub init`→systemd→健康检查）+ `gatehub update`（校验/迁移/重启/回滚）+ 内嵌迁移 SQL + `release.yml`（5 平台产物 + SHA256SUMS）；WSL2 root + systemd + 真实 MySQL 全链路实测通过 |
+| M4 部署资产 | ✅（lite 已真机执行） | 根目录 install.sh（单二进制 lite）、`deploy/install.sh`（full/cluster 13 步）、systemd、Caddy/nginx、Docker、CI + release、runbook |
 | M5 稳定性/对账 | ✅ | worker：超时关单（1min）、每小时对账（1h）、usage_logs 分区维护（24h），cache 租约单实例 |
 | M6 多机线性度 | ⬜ | 需真实 MySQL/Redis 与压测环境 |
 | M7 压测报告 | 🟡 | `tests/k6/scenarios.js` 就绪，未实测 |
@@ -115,6 +116,41 @@ go test -tags=integration ./internal/store/mysql            ✅ 全绿（含 Tes
    竞态），**尚未修复**，已记入遗留项；用量是钱相关路径，建议后续单独复现并加锁或改为 close-then-drain
    由 Run 单协程负责。
 
+### 2.3 一条命令安装与自更新（WSL2 root + systemd + 真实 MySQL，2026-12-18）
+
+验收方式：把本地产物（`1.0.0-test` / `1.0.1-test` / `1.0.2-test`，16MB 含内嵌站点）
+打成与 Release 同构的 `gatehub_<ver>_linux_amd64.tar.gz` + `SHA256SUMS`，用本地 HTTP 静态服务
+伪造 GitHub Release（含 `releases/tags/vX` JSON），再让 `install.sh` / `gatehub update` 走真实网络路径。
+
+```
+bash install.sh --version 1.0.0-test --download-base http://127.0.0.1:8899/dl \
+                --service gh-test --store mysql --dsn 'gatehub:...@tcp(127.0.0.1:3307)/gatehub_e2e' \
+                --admin-password 'Test@12345' --domain localhost --addr 127.0.0.1:18430
+```
+
+| 断言 | 结果 |
+|---|---|
+| 下载 + SHA256 校验（含 `./` 前缀、`*` 标记） | ✅ 校验通过后落盘 |
+| `gatehub init`：配置 + 3 个 0600 密钥 | ✅ `jwt.key`/`pepper.key`/`master.key` 各 32 字节；config 0600、属主 `gatehub` |
+| 内嵌迁移（无需 migrations 目录） | ✅ `001_init`→`005_site_assets` 5 个全部应用，`migrate status` = 5 |
+| 种子 + root 管理员 | ✅ 登录 200；重复安装不重复建号 |
+| systemd | ✅ unit 写入（`ProtectSystem=strict` + 单可写目录）、`enable`、`is-active=active` |
+| `/healthz` · 内嵌首页 · `/api/v1/site` | ✅ 200；站点由二进制返回 |
+| `gatehub update --check` | ✅ 报告「可更新到 1.0.1-test」，不改动二进制 |
+| `gatehub update`（真实升级） | ✅ 下载→校验→新二进制跑 `migrate up`→`systemctl restart`→健康检查；PID 1878→1966，升级后仍可登录 |
+| 回滚保护（SHA256SUMS 故意写错） | ✅ 拒绝安装、二进制保持 1.0.1-test、服务未被误重启、`.previous` 保留 |
+| 重复安装幂等 | ✅ 密钥/配置不变、旧会话仍有效、服务仍 active |
+
+过程中修掉的真问题：
+
+1. 内嵌迁移 `discoverEmbedded` 曾用 `Name=init`（丢了版本前缀）→ 排序失败，已改为 `Name=文件名去 .up.sql`。
+2. Linux 侧 `installBinary` 原来直接 `rename` 覆盖，**没有留备份** → 回滚无可用文件；改为先硬链接（失败则复制）再原子 rename，
+   回滚也改为「复制回目标 + 保留 .previous」。Windows 分支保持原 rename 语义。
+3. `gatehub migrate status -config X` 的标志在子命令之后被 Go `flag` 丢弃（`flag` 遇首个非标志即停）→ 先摘出子命令再解析。
+4. `migrateHook` 在 `store.driver=memory` 时会因「无需迁移」报错并触发回滚 → 现在先读配置，memory 直接跳过迁移。
+5. `install.sh` 在 `--no-service` 非 root 场景仍创建系统用户、写 `/var/lib` → 改为按需创建，数据/日志目录落在安装目录内。
+6. Release 流水线里对 darwin/windows 产物执行 `-version` 必然失败（runner 是 Linux）→ 只在 linux/amd64 真跑，其余用体积 + version.txt 判定站点已内嵌。
+
 ## 3. 已完成模块
 
 | 模块 | 文件 | 测试 |
@@ -138,6 +174,11 @@ go test -tags=integration ./internal/store/mysql            ✅ 全绿（含 Tes
 | 对账 | `internal/reconcile` | 5 |
 | 装配 + 自动 TLS | `internal/app` | 6 |
 | CLI | `cmd/cli` | — |
+| 初始化（装完即用） | `internal/bootstrap`（配置模板/密钥/迁移/种子/管理员，幂等） | 6（幂等/force/DSN 转义/权限/内存-注入存储） |
+| 自更新 | `internal/selfupdate`（Release 解析/产物命名/SHA256/替换/回滚/钩子） | 16（版本比较、校验失败、回滚、无服务提示、错误信息） |
+| 内嵌迁移 | `internal/store/openstore/migrations_gen.go` + `genmigrations -check` | 4（与磁盘 SQL 同步、版本顺序、目录源回退） |
+| 一条命令安装 | `install.sh`（下载/校验/init/systemd/健康检查/幂等/离线 `--local-bin`） | WSL2 root + systemd + MySQL 实测 10/10 断言 |
+| 发布流水线 | `.github/workflows/release.yml`（web 只建一次 → 5 平台 → SHA256SUMS → Release） | 产物命名与 `selfupdate.AssetName` 对齐 |
 | 假上游 | `cmd/mockupstream` | — |
 | Worker | `cmd/worker` | — |
 | 前端 | `web/`（26 页面 + 16 ui 组件） | 构建通过（vue-tsc 24 既有类型告警，0 在新增页面） |
@@ -162,6 +203,7 @@ go test -tags=integration ./internal/store/mysql            ✅ 全绿（含 Tes
 11. **前后端不分离（本轮）**：新增 `internal/webui`（`//go:embed all:assets` 编入 Nuxt 产物）+ `scripts/web-embed.{ps1,sh}` 同步脚本 + `make web-embed` / `dev.ps1 embed`；`Server.mountStaticSite` 支持内嵌来源并保留 `static_dir` 覆盖与自动回退；`gatehub -version` 输出 `web_embedded=true|false`，`install.sh` 据此跳过 web 包下载并把 `static_dir` 置空；Docker/CI 增加产物同步步骤（`dockerignore` 瘦身上下文）。交付形态变为「一个可执行文件 + 一个端口」。
 12. **前端视觉重构为黑白工业风**：`main.css` 重写为唯一 token 真源——纸白/墨黑双色 + 单一危险红（`#B3261E`，仅错误与危险操作）、零圆角、零渐变、零柔光；层级改由 1px 硬线、反相块（`.plate`）与硬偏移块影（浮层）表达。组件层：Button 实心墨块悬停整块反相、Badge 用「反相/实线/虚线描边」区分状态、Table 表头 ink 下划线 + 行用软分隔、Input 去柔光 focus ring 交回全局 2px ink outline、Skeleton 改静态灰块+1px 描边。布局层：三套布局去掉 `backdrop-blur`，管理后台侧栏固定纯黑（操作台意象），控制台/后台激活项为反相铭牌。首页改为「顶栏规格牌 → 主张 + 终端请求样例 → 四格工程图规格条 → 整块分格能力面板 → 非对称 CTA」。图表折线去平滑、走线性。
 13. **站点自定义（品牌）**：新增 `site_assets` 表与 `internal/siteassets`（PNG/JPEG/WebP/ICO、拒 SVG、≤512KB、魔数判定），公开 `GET /api/v1/site/assets/{kind}` 走内容哈希 + immutable + ETag，管理端 POST/DELETE 全程审计；`/api/v1/site` 增 `branding`（站名/标题模板/页脚/备案/客服邮箱/社交/Logo/Favicon/OG，上传优先于外链）；前端新增 `useSiteBranding`，站点名统一由 `app.vue` 的 `titleTemplate` 拼接、页面标题不再写死品牌，三套布局的 Logo/页脚全部改读运行时品牌，后台「品牌与站点」面板支持上传、预览与标题实时预览。
+14. **一条命令安装 + 自更新（本轮）**：根目录 `install.sh` 一条 `curl | sudo bash` 完成「选产物 → SHA256 校验 → `gatehub init`（配置/三密钥/建表/种子/管理员）→ systemd → `/healthz`」；`gatehub` 单二进制新增 `init|migrate|update|version` 子命令，`gatehub update` 自带「下载→校验→新二进制迁移→重启→健康检查→失败回滚」；迁移 SQL 用 `go:embed` 编进二进制（`make gen-migrations` + CI `-check` 防漂移）；`.github/workflows/release.yml` 在 tag 时产出 linux/darwin/windows × amd64/arm64 的 tar.gz/zip + `SHA256SUMS`，并附 `install.sh`、`config.example.yaml`。安装与升级都不再需要仓库目录、Node、migrations 文件夹。
 
 ## 5. 关键约束（对所有后续改动）
 
@@ -176,7 +218,10 @@ go test -tags=integration ./internal/store/mysql            ✅ 全绿（含 Tes
 | 项 | 优先级 | 说明 |
 |---|---|---|
 | 真实 MySQL/Redis 集成 | P0 | 本机无实例；`tests/mysql-integration.ps1 -Docker` 与 `GATEHUB_TEST_DSN` 已就绪，需在有 Docker 的机器跑一次 |
-| install.sh 真机验证 | P0 | 本机无 systemd/root，仅静态校验（`bash -n` + `--help`）；需在 Linux 上跑一次 `--lite --no-deps --dry-run` 与真实安装 |
+| install.sh 真机验证 | ✅ 已完成 | 根目录 `install.sh` 已在 WSL2（root + systemd + 真实 MySQL 8.0.28）实测：安装/升级/回滚/幂等重装 10/10 断言通过（见 2.3）；`deploy/install.sh`（full/cluster）仍只做过 `--dry-run` |
+| 首次 GitHub Release | P0 | 需要 push `main` + `v*` tag 触发 `release.yml`；本机 DNS 被污染（github.com/api.github.com → 127.0.0.1），已确认直连 IP 可用，推送需走代理或 hosts 覆盖 |
+| 国内下载加速 | P1 | `install.sh` / `gatehub update` 均支持 `--download-base` 与 `--api-base`，但还没有官方镜像站；CN 直连 GitHub Release 可能很慢 |
+| 自更新回滚的迁移回滚 | P2 | 目前回滚只换二进制（迁移按 expand/contract 向前兼容），若发布了不兼容迁移需配合 `migrate down`，尚未自动化 |
 | 通知中心持久化 | P1 | `store.NotificationRepo` 未在契约中，当前仅返回站点公告 |
 | 用量导出 CSV | ✅ 已完成 | `GET /usage/export`、`GET /admin/usage/export`；前端按钮已接真实下载 |
 | `Channel.ID` 未序列化 | P1 | 渠道仍用名称定位（`Channel.ID` 为 `json:"-"`）；如需数字 ID 需改 model，待评审 |
