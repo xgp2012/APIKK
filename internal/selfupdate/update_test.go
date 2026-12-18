@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -558,5 +559,41 @@ func TestResultString(t *testing.T) {
 	res := &Result{Current: "1.0.0", Latest: "1.1.0", Updated: true, Restarted: true}
 	if s := fmt.Sprintf("%+v", res); !strings.Contains(s, "1.1.0") {
 		t.Fatalf("Result 打印异常: %s", s)
+	}
+}
+
+// recordingTransport 记录请求 URL，并返回固定 JSON（用于断言默认 API 地址）。
+type recordingTransport struct {
+	urls []string
+	body string
+}
+
+func (r *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.urls = append(r.urls, req.URL.String())
+	return &http.Response{
+		StatusCode: 200,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(r.body)),
+		Request:    req,
+	}, nil
+}
+
+// 回归：不带 --api-base 时必须打 https://api.github.com（曾经拼出空 scheme 的 /repos/...）。
+func TestRunDefaultsToPublicAPI(t *testing.T) {
+	rt := &recordingTransport{body: `{"tag_name":"v1.0.0","body":"notes","assets":[]}`}
+	res, err := Run(context.Background(), Options{
+		Current:   "1.0.0",
+		CheckOnly: true,
+		HTTP:      &http.Client{Transport: rt},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	want := DefaultAPIBase + "/repos/" + DefaultRepo + "/releases/latest"
+	if len(rt.urls) != 1 || rt.urls[0] != want {
+		t.Fatalf("默认 API 地址不对：%v（期望 %s）", rt.urls, want)
+	}
+	if !res.UpToDate || res.Latest != "1.0.0" {
+		t.Fatalf("同版本应判定为已最新: %+v", res)
 	}
 }

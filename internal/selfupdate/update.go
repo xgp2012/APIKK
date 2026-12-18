@@ -74,7 +74,10 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	opts = withDefaults(opts)
 	res := &Result{Current: versionOrDev(opts.Current)}
 
-	client := &Client{HTTP: opts.HTTP, APIBase: opts.APIBase, Repo: opts.Repo, Token: opts.Token}
+	client := NewClient(opts.APIBase, opts.Repo, opts.Token)
+	if opts.HTTP != nil {
+		client.HTTP = opts.HTTP
+	}
 	var rel *Release
 	var err error
 	if strings.TrimSpace(opts.TargetVersion) != "" {
