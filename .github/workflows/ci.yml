@@ -128,7 +128,7 @@ jobs:
         continue-on-error: true
         with:
           name: web-output
-          path: web/.output
+          path: ${{ github.workspace }}/web/.output
 
       - name: 同步前端产物进二进制
         run: |
@@ -168,9 +168,6 @@ jobs:
   web:
     name: web（pnpm install + pnpm build）
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v4
 
@@ -184,10 +181,14 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
+      # 不用 job 级 defaults.run.working-directory：它会连带影响 uses 步骤的路径解析
+      # （upload-artifact 曾因此在 web/web/.output 找不到文件，静默跳过）。
       - name: pnpm install
+        working-directory: web
         run: pnpm install --frozen-lockfile
 
       - name: pnpm build（NITRO_PRESET=node-server）
+        working-directory: web
         run: pnpm build
         env:
           NUXT_PUBLIC_SITE_URL: https://www.example.com
@@ -197,7 +198,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: web-output
-          path: web/.output          # 目录路径（不带尾部斜杠，v4 对尾斜杠匹配不稳）
+          path: ${{ github.workspace }}/web/.output
           if-no-files-found: error   # 上传不到文件要显式失败，别再静默跳过
           retention-days: 7
 
@@ -220,7 +221,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: web-output
-          path: web/.output
+          path: ${{ github.workspace }}/web/.output
 
       - name: 运行 scripts/e2e-install.sh
         env:
